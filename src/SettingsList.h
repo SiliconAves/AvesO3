@@ -367,6 +367,10 @@ inline std::vector<SettingInfo> getSettingsList(const SdCardFontRegistry* regist
         SettingInfo::Toggle(StrId::STR_BACK_SHORT_TO_FILE_BROWSER, &CrossPointSettings::backShortToFileBrowser,
                             "backShortToFileBrowser", StrId::STR_CAT_CONTROLS),
 
+        // Parental PIN lock. No key: CrossPointSettings persists it beside the
+        // obfuscated PIN, and SettingsActivity gates the toggle behind the PIN.
+        SettingInfo::Toggle(StrId::STR_PIN_LOCK, &CrossPointSettings::pinLockEnabled, nullptr, StrId::STR_CAT_CONTROLS),
+
         // --- System ---
         SettingInfo::Value(
             StrId::STR_TIME_TO_SLEEP, &CrossPointSettings::sleepTimeoutMinutes,
