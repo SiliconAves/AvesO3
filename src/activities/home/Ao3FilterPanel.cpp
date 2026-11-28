@@ -9,7 +9,10 @@
 
 #include "../../Ao3TagMergeStore.h"
 #include "../../components/UITheme.h"
+#include "../../components/icons/search24.h"
 #include "../../fontIds.h"
+
+constexpr Ao3FilterPanel::PanelRow Ao3FilterPanel::kRows[Ao3FilterPanel::kRowCount];
 
 void Ao3FilterPanel::configure(FilterMode mode, const std::string& ao3Folder) {
   filterMode_ = mode;
@@ -24,7 +27,15 @@ void Ao3FilterPanel::configure(FilterMode mode, const std::string& ao3Folder) {
 void Ao3FilterPanel::open() {
   state_ = State::OVERLAY;
   pendingState_ = activeState_;
-  overlayRowIndex_ = 0;
+  overlayRowIndex_ = kRowFandom;
+}
+
+int Ao3FilterPanel::nextSelectableRow(int current, int delta) const {
+  int next = (current + kRowCount + delta) % kRowCount;
+  if (next == kRowRelationship && pendingState_.fandom[0] == '\0') {
+    next = (next + kRowCount + delta) % kRowCount;
+  }
+  return next;
 }
 
 void Ao3FilterPanel::resetFilter() {
@@ -281,16 +292,9 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
     if (mappedInput_.wasReleased(MappedInputManager::Button::Down) ||
         mappedInput_.wasReleased(MappedInputManager::Button::Right)) {
       if (mappedInput_.getHeldTime() >= 500) {
-        // Skip to confirm
-        overlayRowIndex_ = 4;
+        overlayRowIndex_ = kRowConfirm;
       } else {
-        // Move Next Row (Wrapping around total of 5 rows: 0 to 4)
-        overlayRowIndex_ = (overlayRowIndex_ + 1) % 5;
-
-        // If Relationship row is disabled, skip it moving downwards
-        if (overlayRowIndex_ == 1 && pendingState_.fandom[0] == '\0') {
-          overlayRowIndex_ = 2;
-        }
+        overlayRowIndex_ = nextSelectableRow(overlayRowIndex_, +1);
       }
       hostActivity_.requestUpdate(true);
       return LoopOutcome::HANDLED;
@@ -299,15 +303,9 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
     if (mappedInput_.wasReleased(MappedInputManager::Button::Up) ||
         mappedInput_.wasReleased(MappedInputManager::Button::Left)) {
       if (mappedInput_.getHeldTime() >= 500) {
-        overlayRowIndex_ = 4;
+        overlayRowIndex_ = kRowConfirm;
       } else {
-        // Move Prev Row (Wrapping around backward: 0 becomes 4)
-        overlayRowIndex_ = (overlayRowIndex_ + 5 - 1) % 5;
-
-        // If Relationship row is disabled, skip it moving upwards
-        if (overlayRowIndex_ == 1 && pendingState_.fandom[0] == '\0') {
-          overlayRowIndex_ = 0;
-        }
+        overlayRowIndex_ = nextSelectableRow(overlayRowIndex_, -1);
       }
       hostActivity_.requestUpdate(true);
       return LoopOutcome::HANDLED;
@@ -317,36 +315,26 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
     int tx = 0, ty = 0;
 
     if (mappedInput_.wasScreenTapped(tx, ty)) {
-      // Tap outside (above or below the 320px tall panel starting at Y=48): close panel
-      if (ty < 48 || ty > 368) {
+      if (ty < kOverlayTopY || ty > kOverlayTopY + overlayHeight()) {
         state_ = State::CLOSED;
         hostActivity_.requestUpdate(true);
         return LoopOutcome::HANDLED;
-      } else {
-        // Map tap Y-coordinates to the 5 rows based on renderOverlay() geometry
-        if (ty >= 95 && ty < 145) {
-          overlayRowIndex_ = 0;
-          executeFilterAction = true;
-        } else if (ty >= 145 && ty < 195) {
-          overlayRowIndex_ = 1;
-          executeFilterAction = true;  // The execution block safely ignores this if disabled
-        } else if (ty >= 195 && ty < 240) {
-          overlayRowIndex_ = 2;
-          executeFilterAction = true;
-        } else if (ty >= 240 && ty < 285) {
-          overlayRowIndex_ = 3;
-          executeFilterAction = true;
-        } else if (ty >= 285 && ty <= 350) {
-          overlayRowIndex_ = 4;
+      }
+      const int hitRow = rowAt(ty);
+      if (hitRow >= 0) {
+        overlayRowIndex_ = hitRow;
+        if (hitRow == kRowConfirm) {
           // Force a synchronous render pass so the user sees the button invert
           hostActivity_.render(RenderLock(hostActivity_));
-          executeFilterAction = true;
         }
+        executeFilterAction = true;
       }
     }
 
     if (executeFilterAction) {
-      if (overlayRowIndex_ == 0) {
+      if (overlayRowIndex_ == kRowSearch) {
+        // Next step: highlighted / chips mode
+      } else if (overlayRowIndex_ == kRowFandom) {
         // Fandom row: cycle if <= 4 fandoms, open full picker if > 4
         pickerItems_.clear();
         pickerItems_.push_back("Any");
@@ -397,7 +385,7 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
           }
           launchPicker(State::FANDOM_PICKER, targetIdx);
         }
-      } else if (overlayRowIndex_ == 1) {
+      } else if (overlayRowIndex_ == kRowRelationship) {
         // Relationship row: always opens a list picker if fandom is active
         if (pendingState_.fandom[0] != '\0') {
           state_ = State::RELATIONSHIP_PICKER;
@@ -428,7 +416,7 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
           }
           launchPicker(State::RELATIONSHIP_PICKER, targetIdx);
         }
-      } else if (overlayRowIndex_ == 2) {
+      } else if (overlayRowIndex_ == kRowSortBy) {
         // Sort by cycle: Title -> Author -> Word Count -> Date Added -> Series -> Title
         switch (pendingState_.sortMode) {
           case SortMode::ALPHABETIC: pendingState_.sortMode = SortMode::AUTHOR; break;
@@ -437,10 +425,10 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
           case SortMode::DATE_ADDED: pendingState_.sortMode = SortMode::SERIES; break;
           case SortMode::SERIES: pendingState_.sortMode = SortMode::ALPHABETIC; break;
         }
-      } else if (overlayRowIndex_ == 3) {
+      } else if (overlayRowIndex_ == kRowOrder) {
         // Order cycle
         pendingState_.ascending = !pendingState_.ascending;
-      } else if (overlayRowIndex_ == 4) {
+      } else if (overlayRowIndex_ == kRowConfirm) {
         // Confirm Button pressed
         SortFilterState previous = activeState_;
         activeState_ = pendingState_;
@@ -571,8 +559,8 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
 
 void Ao3FilterPanel::renderOverlay() {
   const int screenWidth = renderer_.getScreenWidth();
-  const int overlayH = 320;
-  const int startY = 48;
+  const int overlayH = overlayHeight();
+  const int startY = kOverlayTopY;
 
   // Background white filled rectangle
   renderer_.fillRoundedRect(0, startY, screenWidth, overlayH, 0, White);
@@ -586,16 +574,46 @@ void Ao3FilterPanel::renderOverlay() {
   // Margins
   const int margin = 20;
 
+  // Search bar (40px tall: idle vs. highlighted)
+  {
+    const int barX = margin;
+    const int barY = startY + kRows[kRowSearch].y;
+    const int barW = screenWidth - (2 * margin);
+    const int barH = kRows[kRowSearch].h;
+    const bool searchSelected = (overlayRowIndex_ == kRowSearch);
+
+    if (searchSelected) {
+      renderer_.fillRoundedRect(barX, barY, barW, barH, 8, LightGray);
+    }
+    renderer_.drawRoundedRect(barX, barY, barW, barH, 1, 8, true);
+
+    const int iconX = barX + 12;
+    const int iconY = barY + (barH - 24) / 2;
+    renderer_.drawIcon(Search24IconBits, iconX, iconY, 24);
+
+    const int textX = iconX + 24 + 8;
+    const int textY = barY + (barH - renderer_.getLineHeight(UI_10_FONT_ID)) / 2;
+    renderer_.drawText(UI_10_FONT_ID, textX, textY, "Search Title, Author or Series", true);
+
+    if (!searchSelected) {
+      // Checkerboard dither over placeholder icon and text for dimmed grey look
+      for (int py = barY + 4; py < barY + barH - 4; py++) {
+        for (int px = barX + 10; px < barX + barW - 10; px++) {
+          if ((px + py) % 2 == 0) renderer_.drawPixel(px, py, false);
+        }
+      }
+    }
+  }
+
   // Ubuntu 12pt Bold Header "Sort & Filter"
-  renderer_.drawText(UI_12_FONT_ID, margin + 12, startY + 20, "Sort & Filter", true,
+  renderer_.drawText(UI_12_FONT_ID, margin + 12, startY + 74, "Sort & Filter", true,
                      EpdFontFamily::BOLD);
 
   // Helper to draw pill or label
-  auto drawOverlayRow = [&](int rowIndex, const char* label, const char* val,
+  auto drawOverlayRow = [&](Row row, const char* label, const char* val,
                             bool disabled = false) {
-    const int rowY =
-        startY + 55 + rowIndex * 40 + ((rowIndex < 4) ? 6 : 0) + ((rowIndex == 2 || rowIndex == 3) ? 20 : 0);
-    const bool isSelected = (overlayRowIndex_ == rowIndex);
+    const int rowY = startY + kRows[row].y + 6;
+    const bool isSelected = (overlayRowIndex_ == row);
 
     if (isSelected && !disabled) {
       renderer_.fillRoundedRect(margin, rowY - 6, screenWidth - (2 * margin), 34, 6, true, true,
@@ -639,11 +657,11 @@ void Ao3FilterPanel::renderOverlay() {
     return raw;
   };
 
-  // Row 0: Fandom
+  // Fandom (highlighted by default on open)
   std::string fandomVal = getTruncatedValue(pendingState_.fandom);
-  drawOverlayRow(0, "Fandom", fandomVal.c_str());
+  drawOverlayRow(kRowFandom, "Fandom", fandomVal.c_str());
 
-  // Row 1: Relationship (disabled if fandom is "Any")
+  // Relationship (disabled if fandom is "Any")
   bool relDisabled = (pendingState_.fandom[0] == '\0');
   std::string relVal = "Any";
   if (pendingState_.relationshipNoneOnly) {
@@ -651,9 +669,9 @@ void Ao3FilterPanel::renderOverlay() {
   } else {
     relVal = getTruncatedValue(pendingState_.relationship);
   }
-  drawOverlayRow(1, "Relationship", relVal.c_str(), relDisabled);
+  drawOverlayRow(kRowRelationship, "Relationship", relVal.c_str(), relDisabled);
 
-  // Row 2: Sort By
+  // Sort By
   const char* sortLabel = "Title";
   switch (pendingState_.sortMode) {
     case SortMode::ALPHABETIC: sortLabel = "Title"; break;
@@ -662,16 +680,16 @@ void Ao3FilterPanel::renderOverlay() {
     case SortMode::DATE_ADDED: sortLabel = "Date Added"; break;
     case SortMode::SERIES: sortLabel = "Series"; break;
   }
-  drawOverlayRow(2, "Sort by", sortLabel);
+  drawOverlayRow(kRowSortBy, "Sort by", sortLabel);
 
-  // Row 3: Order
-  drawOverlayRow(3, "Order", pendingState_.ascending ? "Ascending" : "Descending");
+  // Order
+  drawOverlayRow(kRowOrder, "Order", pendingState_.ascending ? "Ascending" : "Descending");
 
-  // Row 4: Confirm Button
-  const int btnY = startY + 250;
+  // Confirm Button
+  const int btnY = startY + kRows[kRowConfirm].y;
   const int btnW = screenWidth - margin * 2;
-  const int btnH = 36;
-  const bool confirmSelected = (overlayRowIndex_ == 4);
+  const int btnH = kRows[kRowConfirm].h;
+  const bool confirmSelected = (overlayRowIndex_ == kRowConfirm);
 
   if (confirmSelected) {
     renderer_.fillRoundedRect(margin, btnY, btnW, btnH, 8, Black);
@@ -914,7 +932,7 @@ void Ao3FilterPanel::confirmPickerSelection(int selectedIndex) {
         folderTreeRelationship_.clear();
       }
     }
-    overlayRowIndex_ = (pendingState_.fandom[0] != '\0') ? 1 : 2;
+    overlayRowIndex_ = (pendingState_.fandom[0] != '\0') ? kRowRelationship : kRowSortBy;
   } else {  // RELATIONSHIP_PICKER
     if (selectedIndex == 0) {
       pendingState_.relationship[0] = '\0';
@@ -932,7 +950,7 @@ void Ao3FilterPanel::confirmPickerSelection(int selectedIndex) {
         folderTreeRelationship_ = pickerItems_[selectedIndex];
       }
     }
-    overlayRowIndex_ = 2;
+    overlayRowIndex_ = kRowSortBy;
   }
   uiHost_.closeRouting();
   pickerRowItems_.clear();

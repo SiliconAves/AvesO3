@@ -105,8 +105,48 @@ class Ao3FilterPanel {
   std::string folderTreeFandom_;
   std::string folderTreeRelationship_;
 
+  enum Row : uint8_t {
+    kRowSearch = 0,
+    kRowFandom,
+    kRowRelationship,
+    kRowSortBy,
+    kRowOrder,
+    kRowConfirm,
+    kRowCount
+  };
+
+  struct PanelRow {
+    int16_t y;
+    int16_t h;
+  };
+
+  static constexpr int kOverlayTopY = 48;
+  static constexpr PanelRow kRows[kRowCount] = {
+      {16, 40},   // kRowSearch
+      {109, 34},  // kRowFandom
+      {149, 34},  // kRowRelationship
+      {209, 34},  // kRowSortBy
+      {249, 34},  // kRowOrder
+      {304, 36},  // kRowConfirm
+  };
+
+  static constexpr int overlayHeight() {
+    return kRows[kRowConfirm].y + kRows[kRowConfirm].h + 34;
+  }
+
+  static int rowAt(int ty) {
+    for (int i = 0; i < kRowCount; ++i) {
+      if (ty >= kOverlayTopY + kRows[i].y && ty < kOverlayTopY + kRows[i].y + kRows[i].h) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  int nextSelectableRow(int current, int delta) const;
+
   std::vector<uint32_t> allowedHashes_;
-  int overlayRowIndex_ = 0;  // 0=Fandom, 1=Relationship, 2=Sort By, 3=Order, 4=Confirm
+  int overlayRowIndex_ = kRowFandom;
 
   // Pickers support
   std::vector<std::string> pickerItems_;
