@@ -35,7 +35,8 @@ class Ao3FilterPanel {
     NONE,            // Panel is closed; input not consumed
     HANDLED,         // Input consumed by panel or picker
     FILTER_CHANGED,  // User confirmed a new fandom/relationship filter
-    SORT_CHANGED     // User confirmed a new sort mode or direction
+    SORT_CHANGED,    // User confirmed a new sort mode or direction
+    OPEN_KEYBOARD    // User selected a search scope chip; host should launch keyboard
   };
 
   Ao3FilterPanel(Activity& hostActivity, GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -64,6 +65,12 @@ class Ao3FilterPanel {
   bool isFullScreen() const {
     return state_ == State::FANDOM_PICKER || state_ == State::RELATIONSHIP_PICKER;
   }
+
+  // Search bar keyboard helpers
+  const char* pendingQuery() const { return pendingState_.query; }
+  int pendingSearchScope() const { return chipIndex_; }
+  void applySearchInput(const std::string& text, int scope);
+  void focusBar();
 
   // Active filter inspection (used by library header & empty-state text)
   const char* activeFandom() const { return activeState_.fandom; }
@@ -166,6 +173,19 @@ class Ao3FilterPanel {
     return -1;
   }
 
+  static constexpr int kBarIconSize = 24;
+  static constexpr int kBarIconPadRight = 12;
+  static constexpr int kBarIconCenterSpacing = 44;  // >= 44px between centers for touch
+
+  static int clearIconX(int screenWidth) {
+    const int barRight = screenWidth - kBarMargin;
+    return barRight - kBarIconPadRight - kBarIconSize;
+  }
+
+  static int saveIconX(int screenWidth) {
+    return clearIconX(screenWidth) - kBarIconCenterSpacing;
+  }
+
   int nextSelectableRow(int current, int delta) const;
   void onBar();
   void onChip(int scope);
@@ -174,6 +194,7 @@ class Ao3FilterPanel {
   int overlayRowIndex_ = kRowFandom;
   BarFocus barFocus_ = BarFocus::Query;
   uint8_t chipIndex_ = 0;
+  bool skipNextConfirmRelease_ = false;
 
   // Pickers support
   std::vector<std::string> pickerItems_;

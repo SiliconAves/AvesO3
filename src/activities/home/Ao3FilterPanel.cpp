@@ -30,6 +30,7 @@ void Ao3FilterPanel::open() {
   overlayRowIndex_ = kRowFandom;
   barFocus_ = BarFocus::Query;
   chipIndex_ = pendingState_.searchIn % kChipCount;
+  skipNextConfirmRelease_ = false;
 }
 
 void Ao3FilterPanel::onBar() {
@@ -40,8 +41,19 @@ void Ao3FilterPanel::onBar() {
 
 void Ao3FilterPanel::onChip(int scope) {
   chipIndex_ = static_cast<uint8_t>(scope % kChipCount);
-  pendingState_.searchIn = chipIndex_;
+}
+
+void Ao3FilterPanel::applySearchInput(const std::string& text, int scope) {
+  strncpy(pendingState_.query, text.c_str(), sizeof(pendingState_.query) - 1);
+  pendingState_.query[sizeof(pendingState_.query) - 1] = '\0';
+  pendingState_.searchIn = text.empty() ? 0 : static_cast<uint8_t>(scope % kChipCount);
+}
+
+void Ao3FilterPanel::focusBar() {
+  overlayRowIndex_ = kRowSearch;
   barFocus_ = BarFocus::Query;
+  chipIndex_ = pendingState_.searchIn % kChipCount;
+  skipNextConfirmRelease_ = mappedInput_.isPressed(MappedInputManager::Button::Confirm);
 }
 
 int Ao3FilterPanel::nextSelectableRow(int current, int delta) const {
@@ -297,6 +309,16 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
 
   // --- STATE: OVERLAY ---
   if (state_ == State::OVERLAY) {
+    if (skipNextConfirmRelease_) {
+      if (mappedInput_.wasReleased(MappedInputManager::Button::Confirm)) {
+        skipNextConfirmRelease_ = false;
+        return LoopOutcome::HANDLED;
+      }
+      if (!mappedInput_.isPressed(MappedInputManager::Button::Confirm)) {
+        skipNextConfirmRelease_ = false;
+      }
+    }
+
     if (mappedInput_.wasReleased(MappedInputManager::Button::Back)) {
       if (overlayRowIndex_ == kRowSearch && barFocus_ == BarFocus::Chips) {
         barFocus_ = BarFocus::Query;
@@ -369,6 +391,7 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
           const int hitChip = chipAt(tx, renderer_.getScreenWidth());
           if (hitChip >= 0) {
             onChip(hitChip);
+            return LoopOutcome::OPEN_KEYBOARD;
           }
         } else {
           onBar();
@@ -391,9 +414,9 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
       if (overlayRowIndex_ == kRowSearch) {
         if (barFocus_ == BarFocus::Chips) {
           onChip(chipIndex_);
-        } else {
-          onBar();
+          return LoopOutcome::OPEN_KEYBOARD;
         }
+        onBar();
       } else if (overlayRowIndex_ == kRowFandom) {
         // Fandom row: cycle if <= 4 fandoms, open full picker if > 4
         pickerItems_.clear();
@@ -677,15 +700,37 @@ void Ao3FilterPanel::renderOverlay() {
         renderer_.drawText(UI_10_FONT_ID, labelX, textY, kChipLabels[i], !chipSelected);
       }
     } else {
+      const bool hasQuery = (pendingState_.query[0] != '\0');
       const int iconX = barX + 12;
-      const int iconY = barY + (barH - 24) / 2;
-      renderer_.drawIcon(Search24IconBits, iconX, iconY, 24);
+      const int iconY = barY + (barH - kBarIconSize) / 2;
+      renderer_.drawIcon(Search24IconBits, iconX, iconY, kBarIconSize);
 
-      const int textX = iconX + 24 + 8;
+      const int textX = iconX + kBarIconSize + 8;
       const int textY = barY + (barH - renderer_.getLineHeight(UI_10_FONT_ID)) / 2;
-      renderer_.drawText(UI_10_FONT_ID, textX, textY, "Search Title, Author or Series", true);
 
-      if (!searchSelected) {
+      if (hasQuery) {
+        const int saveX = saveIconX(screenWidth);
+        const int clearX = clearIconX(screenWidth);
+
+        // Two right-side icons (Search24IconBits placeholders for Save and Clear)
+        renderer_.drawIcon(Search24IconBits, saveX, iconY, kBarIconSize);
+        renderer_.drawIcon(Search24IconBits, clearX, iconY, kBarIconSize);
+
+        static constexpr const char* kScopeSuffixes[kChipCount] = {
+            "", " [Title]", " [Author]", " [Series]"};
+        const char* suffix = kScopeSuffixes[pendingState_.searchIn % kChipCount];
+        const int suffixW = (suffix[0] != '\0') ? renderer_.getTextWidth(UI_10_FONT_ID, suffix) : 0;
+        const int maxQueryW = std::max(0, (saveX - 8) - textX - suffixW);
+
+        std::string displayQuery =
+            renderer_.truncatedText(UI_10_FONT_ID, pendingState_.query, maxQueryW);
+        displayQuery += suffix;
+        renderer_.drawText(UI_10_FONT_ID, textX, textY, displayQuery.c_str(), true);
+      } else {
+        renderer_.drawText(UI_10_FONT_ID, textX, textY, "Search Title, Author or Series", true);
+      }
+
+      if (!searchSelected && !hasQuery) {
         // Checkerboard dither over placeholder icon and text for dimmed grey look
         for (int py = barY + 4; py < barY + barH - 4; py++) {
           for (int px = barX + 10; px < barX + barW - 10; px++) {

@@ -20,6 +20,7 @@
 #include "../../components/UITheme.h"
 #include "../../components/icons/headerIcons.h"
 #include "../../fontIds.h"
+#include "../util/KeyboardEntryActivity.h"
 #include "Ao3IndexActivity.h"
 #include "Ao3LibrarySettingsActivity.h"
 #include "Ao3MarkedForLaterStore.h"
@@ -249,7 +250,21 @@ void Ao3LibraryActivity::loop() {
   // --- STATE: FILTER PANEL / PICKERS ---
   if (filterPanel.isOpen()) {
     const auto outcome = filterPanel.loop();
-    if (outcome == Ao3FilterPanel::LoopOutcome::FILTER_CHANGED) {
+    if (outcome == Ao3FilterPanel::LoopOutcome::OPEN_KEYBOARD) {
+      const int scope = filterPanel.pendingSearchScope();
+      auto kb = std::make_unique<KeyboardEntryActivity>(
+          renderer, mappedInput, "Search", filterPanel.pendingQuery(),
+          sizeof(SortFilterState::query) - 1);
+      startActivityForResult(std::move(kb), [this, scope](const ActivityResult& res) {
+        if (!res.isCancelled) {
+          if (const auto* kbRes = std::get_if<KeyboardResult>(&res.data)) {
+            filterPanel.applySearchInput(kbRes->text, scope);
+          }
+        }
+        filterPanel.focusBar();
+        requestUpdate(true);
+      });
+    } else if (outcome == Ao3FilterPanel::LoopOutcome::FILTER_CHANGED) {
       indexState = IndexState::UNKNOWN;
       rebuildViewEntries();
       selectorIndex = 0;
