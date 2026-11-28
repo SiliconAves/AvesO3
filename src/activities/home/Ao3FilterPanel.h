@@ -127,7 +127,7 @@ class Ao3FilterPanel {
     int16_t h;
   };
 
-  enum class BarFocus : uint8_t { Query, Save, Clear, Chips };
+  enum class BarFocus : uint8_t { None, Query, Save, Clear, Chips };
 
   static constexpr int kOverlayTopY = 48;
   static constexpr int kBarMargin = 20;
@@ -186,15 +186,26 @@ class Ao3FilterPanel {
     return clearIconX(screenWidth) - kBarIconCenterSpacing;
   }
 
+  static BarFocus barZoneAt(int tx, int screenWidth) {
+    const int clearBoundary = clearIconX(screenWidth) - 10;
+    const int saveBoundary = saveIconX(screenWidth) - 10;
+    if (tx >= clearBoundary) return BarFocus::Clear;
+    if (tx >= saveBoundary) return BarFocus::Save;
+    return BarFocus::Query;
+  }
+
   int nextSelectableRow(int current, int delta) const;
   void onBar();
   void onChip(int scope);
+  void onSave();
+  void onClear();
 
   std::vector<uint32_t> allowedHashes_;
   int overlayRowIndex_ = kRowFandom;
-  BarFocus barFocus_ = BarFocus::Query;
+  BarFocus barFocus_ = BarFocus::None;
   uint8_t chipIndex_ = 0;
   bool skipNextConfirmRelease_ = false;
+  bool isSearchSaved_ = false;
 
   // Pickers support
   std::vector<std::string> pickerItems_;
