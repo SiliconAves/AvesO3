@@ -28,6 +28,20 @@ void Ao3FilterPanel::open() {
   state_ = State::OVERLAY;
   pendingState_ = activeState_;
   overlayRowIndex_ = kRowFandom;
+  barFocus_ = BarFocus::Query;
+  chipIndex_ = pendingState_.searchIn % kChipCount;
+}
+
+void Ao3FilterPanel::onBar() {
+  overlayRowIndex_ = kRowSearch;
+  barFocus_ = BarFocus::Chips;
+  chipIndex_ = pendingState_.searchIn % kChipCount;
+}
+
+void Ao3FilterPanel::onChip(int scope) {
+  chipIndex_ = static_cast<uint8_t>(scope % kChipCount);
+  pendingState_.searchIn = chipIndex_;
+  barFocus_ = BarFocus::Query;
 }
 
 int Ao3FilterPanel::nextSelectableRow(int current, int delta) const {
@@ -284,13 +298,17 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
   // --- STATE: OVERLAY ---
   if (state_ == State::OVERLAY) {
     if (mappedInput_.wasReleased(MappedInputManager::Button::Back)) {
-      state_ = State::CLOSED;
+      if (overlayRowIndex_ == kRowSearch && barFocus_ == BarFocus::Chips) {
+        barFocus_ = BarFocus::Query;
+      } else {
+        state_ = State::CLOSED;
+      }
       hostActivity_.requestUpdate(true);
       return LoopOutcome::HANDLED;
     }
 
-    if (mappedInput_.wasReleased(MappedInputManager::Button::Down) ||
-        mappedInput_.wasReleased(MappedInputManager::Button::Right)) {
+    if (mappedInput_.wasReleased(MappedInputManager::Button::Down)) {
+      barFocus_ = BarFocus::Query;
       if (mappedInput_.getHeldTime() >= 500) {
         overlayRowIndex_ = kRowConfirm;
       } else {
@@ -300,9 +318,33 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
       return LoopOutcome::HANDLED;
     }
 
-    if (mappedInput_.wasReleased(MappedInputManager::Button::Up) ||
-        mappedInput_.wasReleased(MappedInputManager::Button::Left)) {
+    if (mappedInput_.wasReleased(MappedInputManager::Button::Up)) {
+      barFocus_ = BarFocus::Query;
       if (mappedInput_.getHeldTime() >= 500) {
+        overlayRowIndex_ = kRowConfirm;
+      } else {
+        overlayRowIndex_ = nextSelectableRow(overlayRowIndex_, -1);
+      }
+      hostActivity_.requestUpdate(true);
+      return LoopOutcome::HANDLED;
+    }
+
+    if (mappedInput_.wasReleased(MappedInputManager::Button::Right)) {
+      if (overlayRowIndex_ == kRowSearch && barFocus_ == BarFocus::Chips) {
+        chipIndex_ = static_cast<uint8_t>((chipIndex_ + 1) % kChipCount);
+      } else if (mappedInput_.getHeldTime() >= 500) {
+        overlayRowIndex_ = kRowConfirm;
+      } else {
+        overlayRowIndex_ = nextSelectableRow(overlayRowIndex_, +1);
+      }
+      hostActivity_.requestUpdate(true);
+      return LoopOutcome::HANDLED;
+    }
+
+    if (mappedInput_.wasReleased(MappedInputManager::Button::Left)) {
+      if (overlayRowIndex_ == kRowSearch && barFocus_ == BarFocus::Chips) {
+        chipIndex_ = static_cast<uint8_t>((chipIndex_ + kChipCount - 1) % kChipCount);
+      } else if (mappedInput_.getHeldTime() >= 500) {
         overlayRowIndex_ = kRowConfirm;
       } else {
         overlayRowIndex_ = nextSelectableRow(overlayRowIndex_, -1);
@@ -316,12 +358,26 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
 
     if (mappedInput_.wasScreenTapped(tx, ty)) {
       if (ty < kOverlayTopY || ty > kOverlayTopY + overlayHeight()) {
+        barFocus_ = BarFocus::Query;
         state_ = State::CLOSED;
         hostActivity_.requestUpdate(true);
         return LoopOutcome::HANDLED;
       }
       const int hitRow = rowAt(ty);
+      if (hitRow == kRowSearch) {
+        if (overlayRowIndex_ == kRowSearch && barFocus_ == BarFocus::Chips) {
+          const int hitChip = chipAt(tx, renderer_.getScreenWidth());
+          if (hitChip >= 0) {
+            onChip(hitChip);
+          }
+        } else {
+          onBar();
+        }
+        hostActivity_.requestUpdate(true);
+        return LoopOutcome::HANDLED;
+      }
       if (hitRow >= 0) {
+        barFocus_ = BarFocus::Query;
         overlayRowIndex_ = hitRow;
         if (hitRow == kRowConfirm) {
           // Force a synchronous render pass so the user sees the button invert
@@ -333,7 +389,11 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
 
     if (executeFilterAction) {
       if (overlayRowIndex_ == kRowSearch) {
-        // Next step: highlighted / chips mode
+        if (barFocus_ == BarFocus::Chips) {
+          onChip(chipIndex_);
+        } else {
+          onBar();
+        }
       } else if (overlayRowIndex_ == kRowFandom) {
         // Fandom row: cycle if <= 4 fandoms, open full picker if > 4
         pickerItems_.clear();
@@ -572,34 +632,65 @@ void Ao3FilterPanel::renderOverlay() {
   }
 
   // Margins
-  const int margin = 20;
+  const int margin = kBarMargin;
 
-  // Search bar (40px tall: idle vs. highlighted)
+  // Search bar (40px tall: idle, highlighted, or chips mode)
   {
     const int barX = margin;
     const int barY = startY + kRows[kRowSearch].y;
     const int barW = screenWidth - (2 * margin);
     const int barH = kRows[kRowSearch].h;
     const bool searchSelected = (overlayRowIndex_ == kRowSearch);
+    const bool inChipsMode = (searchSelected && barFocus_ == BarFocus::Chips);
 
     if (searchSelected) {
       renderer_.fillRoundedRect(barX, barY, barW, barH, 8, LightGray);
     }
     renderer_.drawRoundedRect(barX, barY, barW, barH, 1, 8, true);
 
-    const int iconX = barX + 12;
-    const int iconY = barY + (barH - 24) / 2;
-    renderer_.drawIcon(Search24IconBits, iconX, iconY, 24);
+    if (inChipsMode) {
+      // Non-interactive chevrons in the left/right margins using SMALL_FONT_ID
+      const char* leftChev = "\xC2\xAB";   // «
+      const char* rightChev = "\xC2\xBB";  // »
+      const int chevY = barY + (barH - renderer_.getLineHeight(SMALL_FONT_ID)) / 2;
+      const int leftX = (barX - renderer_.getTextWidth(SMALL_FONT_ID, leftChev)) / 2;
+      const int rightX =
+          barX + barW + (margin - renderer_.getTextWidth(SMALL_FONT_ID, rightChev)) / 2;
+      renderer_.drawText(SMALL_FONT_ID, leftX, chevY, leftChev, true);
+      renderer_.drawText(SMALL_FONT_ID, rightX, chevY, rightChev, true);
 
-    const int textX = iconX + 24 + 8;
-    const int textY = barY + (barH - renderer_.getLineHeight(UI_10_FONT_ID)) / 2;
-    renderer_.drawText(UI_10_FONT_ID, textX, textY, "Search Title, Author or Series", true);
+      // 4 scope chips: All, Title, Author, Series
+      static constexpr const char* kChipLabels[kChipCount] = {"All", "Title", "Author", "Series"};
+      const int pillY = barY + 4;
+      const int pillH = barH - 8;
+      const int textY = pillY + (pillH - renderer_.getLineHeight(UI_10_FONT_ID)) / 2;
 
-    if (!searchSelected) {
-      // Checkerboard dither over placeholder icon and text for dimmed grey look
-      for (int py = barY + 4; py < barY + barH - 4; py++) {
-        for (int px = barX + 10; px < barX + barW - 10; px++) {
-          if ((px + py) % 2 == 0) renderer_.drawPixel(px, py, false);
+      for (int i = 0; i < kChipCount; ++i) {
+        int chipX = 0, chipW = 0;
+        chipRect(i, screenWidth, chipX, chipW);
+        const bool chipSelected = (chipIndex_ == i);
+        if (chipSelected) {
+          renderer_.fillRoundedRect(chipX, pillY, chipW, pillH, 8, Black);
+        }
+        const int labelW = renderer_.getTextWidth(UI_10_FONT_ID, kChipLabels[i]);
+        const int labelX = chipX + (chipW - labelW) / 2;
+        renderer_.drawText(UI_10_FONT_ID, labelX, textY, kChipLabels[i], !chipSelected);
+      }
+    } else {
+      const int iconX = barX + 12;
+      const int iconY = barY + (barH - 24) / 2;
+      renderer_.drawIcon(Search24IconBits, iconX, iconY, 24);
+
+      const int textX = iconX + 24 + 8;
+      const int textY = barY + (barH - renderer_.getLineHeight(UI_10_FONT_ID)) / 2;
+      renderer_.drawText(UI_10_FONT_ID, textX, textY, "Search Title, Author or Series", true);
+
+      if (!searchSelected) {
+        // Checkerboard dither over placeholder icon and text for dimmed grey look
+        for (int py = barY + 4; py < barY + barH - 4; py++) {
+          for (int px = barX + 10; px < barX + barW - 10; px++) {
+            if ((px + py) % 2 == 0) renderer_.drawPixel(px, py, false);
+          }
         }
       }
     }

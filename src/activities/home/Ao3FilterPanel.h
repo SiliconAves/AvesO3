@@ -120,7 +120,11 @@ class Ao3FilterPanel {
     int16_t h;
   };
 
+  enum class BarFocus : uint8_t { Query, Save, Clear, Chips };
+
   static constexpr int kOverlayTopY = 48;
+  static constexpr int kBarMargin = 20;
+  static constexpr int kChipCount = 4;
   static constexpr PanelRow kRows[kRowCount] = {
       {16, 40},   // kRowSearch
       {109, 34},  // kRowFandom
@@ -143,10 +147,33 @@ class Ao3FilterPanel {
     return -1;
   }
 
+  static void chipRect(int index, int screenWidth, int& x, int& w) {
+    const int barX = kBarMargin;
+    const int barW = screenWidth - 2 * kBarMargin;
+    const int innerX = barX + 6;
+    const int innerW = barW - 12;
+    const int slotW = innerW / kChipCount;
+    x = innerX + index * slotW;
+    w = (index == kChipCount - 1) ? (innerX + innerW - x) : slotW;
+  }
+
+  static int chipAt(int tx, int screenWidth) {
+    for (int i = 0; i < kChipCount; ++i) {
+      int x = 0, w = 0;
+      chipRect(i, screenWidth, x, w);
+      if (tx >= x && tx < x + w) return i;
+    }
+    return -1;
+  }
+
   int nextSelectableRow(int current, int delta) const;
+  void onBar();
+  void onChip(int scope);
 
   std::vector<uint32_t> allowedHashes_;
   int overlayRowIndex_ = kRowFandom;
+  BarFocus barFocus_ = BarFocus::Query;
+  uint8_t chipIndex_ = 0;
 
   // Pickers support
   std::vector<std::string> pickerItems_;
