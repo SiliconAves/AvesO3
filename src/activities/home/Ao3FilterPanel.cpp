@@ -9,6 +9,7 @@
 
 #include <LibraryText.h>
 
+#include "../../Ao3SavedSearchStore.h"
 #include "../../Ao3TagMergeStore.h"
 #include "../../components/UITheme.h"
 #include "../../components/icons/Ao3searchBarIcons.h"
@@ -34,6 +35,8 @@ void Ao3FilterPanel::open() {
   barFocus_ = BarFocus::None;
   chipIndex_ = pendingState_.searchIn % kChipCount;
   skipNextConfirmRelease_ = false;
+  isSearchSaved_ = (pendingState_.query[0] != '\0') &&
+                   Ao3SavedSearchStore::contains(pendingState_.query, pendingState_.searchIn);
 }
 
 void Ao3FilterPanel::onBar() {
@@ -47,7 +50,8 @@ void Ao3FilterPanel::onChip(int scope) {
 }
 
 void Ao3FilterPanel::onSave() {
-  // Saved searches backend will be wired in a later step
+  if (pendingState_.query[0] == '\0') return;
+  isSearchSaved_ = Ao3SavedSearchStore::toggle(pendingState_.query, pendingState_.searchIn);
 }
 
 void Ao3FilterPanel::onClear() {
@@ -60,15 +64,16 @@ void Ao3FilterPanel::onClear() {
 }
 
 void Ao3FilterPanel::applySearchInput(const std::string& text, int scope) {
-  isSearchSaved_ = false;
   if (library::fold(text).empty()) {
     pendingState_.query[0] = '\0';
     pendingState_.searchIn = 0;
+    isSearchSaved_ = false;
     return;
   }
   strncpy(pendingState_.query, text.c_str(), sizeof(pendingState_.query) - 1);
   pendingState_.query[sizeof(pendingState_.query) - 1] = '\0';
   pendingState_.searchIn = static_cast<uint8_t>(scope % kChipCount);
+  isSearchSaved_ = Ao3SavedSearchStore::contains(pendingState_.query, pendingState_.searchIn);
 }
 
 void Ao3FilterPanel::focusBar() {
@@ -78,12 +83,19 @@ void Ao3FilterPanel::focusBar() {
   skipNextConfirmRelease_ = mappedInput_.isPressed(MappedInputManager::Button::Confirm);
 }
 
+bool Ao3FilterPanel::isRowDisabled(int row) const {
+  if (row == kRowRelationship) return pendingState_.fandom[0] == '\0';
+  if (row == kRowSavedSearches) return Ao3SavedSearchStore::entries().empty();
+  return false;
+}
+
 int Ao3FilterPanel::nextSelectableRow(int current, int delta) const {
-  int next = (current + kRowCount + delta) % kRowCount;
-  if (next == kRowRelationship && pendingState_.fandom[0] == '\0') {
+  int next = current;
+  for (int i = 0; i < kRowCount; ++i) {
     next = (next + kRowCount + delta) % kRowCount;
+    if (!isRowDisabled(next)) return next;
   }
-  return next;
+  return current;
 }
 
 void Ao3FilterPanel::resetFilter() {
@@ -444,7 +456,7 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
         hostActivity_.requestUpdate(true);
         return LoopOutcome::HANDLED;
       }
-      if (hitRow >= 0) {
+      if (hitRow >= 0 && !isRowDisabled(hitRow)) {
         barFocus_ = BarFocus::None;
         overlayRowIndex_ = hitRow;
         if (hitRow == kRowConfirm) {
@@ -551,6 +563,21 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
             }
           }
           launchPicker(State::RELATIONSHIP_PICKER, targetIdx);
+        }
+      } else if (overlayRowIndex_ == kRowSavedSearches) {
+        const auto& saved = Ao3SavedSearchStore::entries();
+        if (!saved.empty()) {
+          pickerItems_.clear();
+          pickerItems_.reserve(saved.size());
+          int targetIdx = 0;
+          for (size_t i = 0; i < saved.size(); ++i) {
+            pickerItems_.push_back(Ao3SavedSearchStore::formatLabel(saved[i]));
+            if (saved[i].scope == (pendingState_.searchIn % kChipCount) &&
+                strcasecmp(saved[i].query, pendingState_.query) == 0) {
+              targetIdx = static_cast<int>(i);
+            }
+          }
+          launchPicker(State::SAVED_SEARCH_PICKER, targetIdx);
         }
       } else if (overlayRowIndex_ == kRowSortBy) {
         // Sort by cycle: Title -> Author -> Word Count -> Date Added -> Series -> Title
@@ -889,14 +916,32 @@ void Ao3FilterPanel::renderOverlay() {
   drawOverlayRow(kRowFandom, "Fandom", fandomVal.c_str());
 
   // Relationship (disabled if fandom is "Any")
-  bool relDisabled = (pendingState_.fandom[0] == '\0');
   std::string relVal = "Any";
   if (pendingState_.relationshipNoneOnly) {
     relVal = "None";
   } else {
     relVal = getTruncatedValue(pendingState_.relationship);
   }
-  drawOverlayRow(kRowRelationship, "Relationship", relVal.c_str(), relDisabled);
+  drawOverlayRow(kRowRelationship, "Relationship", relVal.c_str(),
+                 isRowDisabled(kRowRelationship));
+
+  // Saved Searches (disabled if none saved)
+  const auto& savedSearches = Ao3SavedSearchStore::entries();
+  std::string savedVal = "None";
+  if (!savedSearches.empty()) {
+    if (isSearchSaved_) {
+      SavedSearchEntry cur;
+      strncpy(cur.query, pendingState_.query, sizeof(cur.query) - 1);
+      cur.scope = pendingState_.searchIn % kChipCount;
+      savedVal = getTruncatedValue(Ao3SavedSearchStore::formatLabel(cur).c_str());
+    } else {
+      char countBuf[16];
+      snprintf(countBuf, sizeof(countBuf), "%u saved", static_cast<unsigned>(savedSearches.size()));
+      savedVal = countBuf;
+    }
+  }
+  drawOverlayRow(kRowSavedSearches, "Saved Searches", savedVal.c_str(),
+                 isRowDisabled(kRowSavedSearches));
 
   // Sort By
   const char* sortLabel = "Title";
@@ -930,8 +975,10 @@ void Ao3FilterPanel::renderOverlay() {
 
 void Ao3FilterPanel::renderPicker() {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  const char* title =
-      (state_ == State::FANDOM_PICKER) ? "Select Fandom" : "Select Relationship";
+  const char* title = (state_ == State::FANDOM_PICKER)
+                          ? "Select Fandom"
+                          : (state_ == State::RELATIONSHIP_PICKER ? "Select Relationship"
+                                                                  : "Saved Searches");
 
   renderer_.clearScreen();
   GUI.drawHeader(renderer_, Rect{0, metrics.topPadding, renderer_.getScreenWidth(), metrics.headerHeight},
@@ -1160,7 +1207,7 @@ void Ao3FilterPanel::confirmPickerSelection(int selectedIndex) {
       }
     }
     overlayRowIndex_ = (pendingState_.fandom[0] != '\0') ? kRowRelationship : kRowSortBy;
-  } else {  // RELATIONSHIP_PICKER
+  } else if (state_ == State::RELATIONSHIP_PICKER) {
     if (selectedIndex == 0) {
       pendingState_.relationship[0] = '\0';
       pendingState_.relationshipNoneOnly = false;
@@ -1178,6 +1225,16 @@ void Ao3FilterPanel::confirmPickerSelection(int selectedIndex) {
       }
     }
     overlayRowIndex_ = kRowSortBy;
+  } else if (state_ == State::SAVED_SEARCH_PICKER) {
+    const auto& saved = Ao3SavedSearchStore::entries();
+    if (selectedIndex >= 0 && static_cast<size_t>(selectedIndex) < saved.size()) {
+      strncpy(pendingState_.query, saved[selectedIndex].query, sizeof(pendingState_.query) - 1);
+      pendingState_.query[sizeof(pendingState_.query) - 1] = '\0';
+      pendingState_.searchIn = saved[selectedIndex].scope % kChipCount;
+      chipIndex_ = pendingState_.searchIn;
+      isSearchSaved_ = true;
+    }
+    overlayRowIndex_ = kRowConfirm;
   }
   uiHost_.closeRouting();
   pickerRowItems_.clear();

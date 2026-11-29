@@ -63,7 +63,8 @@ class Ao3FilterPanel {
   bool isOpen() const { return state_ != State::CLOSED; }
   bool isOverlayOpen() const { return state_ == State::OVERLAY; }
   bool isFullScreen() const {
-    return state_ == State::FANDOM_PICKER || state_ == State::RELATIONSHIP_PICKER;
+    return state_ == State::FANDOM_PICKER || state_ == State::RELATIONSHIP_PICKER ||
+           state_ == State::SAVED_SEARCH_PICKER;
   }
 
   // Search bar helpers & active search accessors
@@ -94,7 +95,8 @@ class Ao3FilterPanel {
     CLOSED,
     OVERLAY,
     FANDOM_PICKER,
-    RELATIONSHIP_PICKER
+    RELATIONSHIP_PICKER,
+    SAVED_SEARCH_PICKER
   };
 
   Activity& hostActivity_;
@@ -119,6 +121,7 @@ class Ao3FilterPanel {
     kRowSearch = 0,
     kRowFandom,
     kRowRelationship,
+    kRowSavedSearches,
     kRowSortBy,
     kRowOrder,
     kRowConfirm,
@@ -139,9 +142,10 @@ class Ao3FilterPanel {
       {16, 40},   // kRowSearch
       {109, 34},  // kRowFandom
       {149, 34},  // kRowRelationship
-      {209, 34},  // kRowSortBy
-      {249, 34},  // kRowOrder
-      {304, 36},  // kRowConfirm
+      {189, 34},  // kRowSavedSearches
+      {249, 34},  // kRowSortBy
+      {289, 34},  // kRowOrder
+      {344, 36},  // kRowConfirm
   };
 
   static constexpr int overlayHeight() {
@@ -197,6 +201,7 @@ class Ao3FilterPanel {
     return BarFocus::Query;
   }
 
+  bool isRowDisabled(int row) const;
   int nextSelectableRow(int current, int delta) const;
   void onBar();
   void onChip(int scope);

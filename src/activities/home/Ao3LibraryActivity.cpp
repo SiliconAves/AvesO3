@@ -12,6 +12,7 @@
 #include <new>
 
 #include "../../Ao3Librarian.h"
+#include "../../Ao3SavedSearchStore.h"
 #include "../../Ao3Search.h"
 #include "../../Ao3TagMergeStore.h"
 #include "../../CrossPointState.h"
@@ -68,6 +69,7 @@ void Ao3LibraryActivity::onEnter() {
 
   loadFilterMode();
   Ao3TagMergeStore::load();
+  Ao3SavedSearchStore::load();
   filterPanel.loadState();
   MARKED_FOR_LATER_STORE.loadFromFile();
   requestUpdate();
@@ -107,6 +109,7 @@ void Ao3LibraryActivity::loadFilterMode() {
 void Ao3LibraryActivity::onExit() {
   Activity::onExit();
   Ao3TagMergeStore::unload();
+  Ao3SavedSearchStore::unload();
   MARKED_FOR_LATER_STORE.clearEntries();
   g_silentReturnHint = {};
 }
