@@ -15,4 +15,6 @@ struct SortFilterState {
     bool     relationshipNoneOnly = false;
     SortMode sortMode = SortMode::ALPHABETIC;
     bool     ascending = true;
+    char     query[32] = {};
+    uint8_t  searchIn = 0;  // 0 = All, 1 = Title, 2 = Author, 3 = Series
 };

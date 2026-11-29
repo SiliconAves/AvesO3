@@ -1,0 +1,235 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "../Activity.h"
+#include "../../Ao3Paths.h"
+#include "../../Ao3SortFilterState.h"
+#include "../../Ao3ViewEntry.h"
+#include "../../components/UiAppHost.h"
+#include "../../util/ButtonNavigator.h"
+#include "Ao3LibrarySettingsActivity.h"
+
+struct FilterHashes {
+  bool fandomActive;
+  uint32_t fandomHash;
+  bool relationshipActive;
+  uint32_t relationshipHash;
+  bool relationshipNoneOnly;
+};
+
+inline FilterHashes computeFilterHashes(const SortFilterState& state) {
+  FilterHashes h;
+  h.fandomActive = state.fandom[0] != '\0';
+  h.fandomHash = h.fandomActive ? fnv1a(state.fandom) : 0;
+  h.relationshipActive = state.relationship[0] != '\0';
+  h.relationshipHash = h.relationshipActive ? fnv1a(state.relationship) : 0;
+  h.relationshipNoneOnly = state.relationshipNoneOnly;
+  return h;
+}
+
+class Ao3FilterPanel {
+ public:
+  enum class LoopOutcome {
+    NONE,            // Panel is closed; input not consumed
+    HANDLED,         // Input consumed by panel or picker
+    FILTER_CHANGED,  // User confirmed a new fandom/relationship filter
+    SORT_CHANGED,    // User confirmed a new sort mode or direction
+    OPEN_KEYBOARD    // User selected a search scope chip; host should launch keyboard
+  };
+
+  Ao3FilterPanel(Activity& hostActivity, GfxRenderer& renderer, MappedInputManager& mappedInput,
+                 Ao3LibraryMode mode)
+      : hostActivity_(hostActivity),
+        renderer_(renderer),
+        mappedInput_(mappedInput),
+        uiHost_(renderer),
+        mode_(mode),
+        indexPath_(mode == Ao3LibraryMode::BOOKMARKS ? Ao3Paths::BOOKMARKS_INDEX
+                                                     : Ao3Paths::MAIN_INDEX),
+        statePath_(mode == Ao3LibraryMode::BOOKMARKS ? Ao3Paths::BOOKMARKS_SORT_STATE
+                                                     : Ao3Paths::MAIN_SORT_STATE) {}
+
+  // Lifecycle & persistence
+  void configure(FilterMode mode, const std::string& ao3Folder);
+  void loadState();
+  void saveState() const;
+  void resetFilter();
+  void freeMemory();
+
+  // Panel open / state queries
+  void open();
+  bool isOpen() const { return state_ != State::CLOSED; }
+  bool isOverlayOpen() const { return state_ == State::OVERLAY; }
+  bool isFullScreen() const {
+    return state_ == State::FANDOM_PICKER || state_ == State::RELATIONSHIP_PICKER ||
+           state_ == State::SAVED_SEARCH_PICKER;
+  }
+
+  // Search bar helpers & active search accessors
+  const char* pendingQuery() const { return pendingState_.query; }
+  int pendingSearchScope() const { return chipIndex_; }
+  const char* activeQuery() const { return activeState_.query; }
+  uint8_t activeSearchScope() const { return activeState_.searchIn; }
+  bool hasActiveSearch() const { return activeState_.query[0] != '\0'; }
+  void applySearchInput(const std::string& text, int scope);
+  void focusBar();
+
+  // Active filter inspection (used by library header & empty-state text)
+  const char* activeFandom() const { return activeState_.fandom; }
+  bool hasActiveFilter() const { return activeState_.fandom[0] != '\0'; }
+
+  // Filtering & sorting helpers for Ao3LibraryActivity::viewEntries
+  FilterHashes prepareForRebuild();
+  bool passesFilter(const ViewEntry& v, const FilterHashes& h) const;
+  void sortEntries(std::vector<ViewEntry>& entries) const;
+
+  // Input & rendering
+  LoopOutcome loop();
+  void renderOverlay();
+  void renderPicker();
+
+ private:
+  enum class State {
+    CLOSED,
+    OVERLAY,
+    FANDOM_PICKER,
+    RELATIONSHIP_PICKER,
+    SAVED_SEARCH_PICKER
+  };
+
+  Activity& hostActivity_;
+  GfxRenderer& renderer_;
+  MappedInputManager& mappedInput_;
+  UiAppHost uiHost_;
+  ButtonNavigator buttonNavigator_;
+
+  Ao3LibraryMode mode_ = Ao3LibraryMode::REGULAR;
+  const char* indexPath_ = Ao3Paths::MAIN_INDEX;
+  const char* statePath_ = Ao3Paths::MAIN_SORT_STATE;
+
+  State state_ = State::CLOSED;
+  SortFilterState activeState_{};
+  SortFilterState pendingState_{};
+  FilterMode filterMode_ = FilterMode::AUTOMATIC;
+  std::string ao3Folder_;
+  std::string folderTreeFandom_;
+  std::string folderTreeRelationship_;
+
+  enum Row : uint8_t {
+    kRowSearch = 0,
+    kRowFandom,
+    kRowRelationship,
+    kRowSavedSearches,
+    kRowSortBy,
+    kRowOrder,
+    kRowConfirm,
+    kRowCount
+  };
+
+  struct PanelRow {
+    int16_t y;
+    int16_t h;
+  };
+
+  enum class BarFocus : uint8_t { None, Query, Save, Clear, Chips };
+
+  static constexpr int kOverlayTopY = 48;
+  static constexpr int kBarMargin = 20;
+  static constexpr int kChipCount = 4;
+  static constexpr PanelRow kRows[kRowCount] = {
+      {16, 40},   // kRowSearch
+      {109, 34},  // kRowFandom
+      {149, 34},  // kRowRelationship
+      {189, 34},  // kRowSavedSearches
+      {249, 34},  // kRowSortBy
+      {289, 34},  // kRowOrder
+      {344, 36},  // kRowConfirm
+  };
+
+  static constexpr int overlayHeight() {
+    return kRows[kRowConfirm].y + kRows[kRowConfirm].h + 34;
+  }
+
+  static int rowAt(int ty) {
+    for (int i = 0; i < kRowCount; ++i) {
+      if (ty >= kOverlayTopY + kRows[i].y && ty < kOverlayTopY + kRows[i].y + kRows[i].h) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  static void chipRect(int index, int screenWidth, int& x, int& w) {
+    const int barX = kBarMargin;
+    const int barW = screenWidth - 2 * kBarMargin;
+    const int innerX = barX + 6;
+    const int innerW = barW - 12;
+    const int slotW = innerW / kChipCount;
+    x = innerX + index * slotW;
+    w = (index == kChipCount - 1) ? (innerX + innerW - x) : slotW;
+  }
+
+  static int chipAt(int tx, int screenWidth) {
+    for (int i = 0; i < kChipCount; ++i) {
+      int x = 0, w = 0;
+      chipRect(i, screenWidth, x, w);
+      if (tx >= x && tx < x + w) return i;
+    }
+    return -1;
+  }
+
+  static constexpr int kBarIconSize = 24;
+  static constexpr int kBarIconPadRight = 12;
+  static constexpr int kBarIconCenterSpacing = 44;  // >= 44px between centers for touch
+
+  static int clearIconX(int screenWidth) {
+    const int barRight = screenWidth - kBarMargin;
+    return barRight - kBarIconPadRight - kBarIconSize;
+  }
+
+  static int saveIconX(int screenWidth) {
+    return clearIconX(screenWidth) - kBarIconCenterSpacing;
+  }
+
+  static BarFocus barZoneAt(int tx, int screenWidth) {
+    const int clearBoundary = clearIconX(screenWidth) - 10;
+    const int saveBoundary = saveIconX(screenWidth) - 10;
+    if (tx >= clearBoundary) return BarFocus::Clear;
+    if (tx >= saveBoundary) return BarFocus::Save;
+    return BarFocus::Query;
+  }
+
+  bool isRowDisabled(int row) const;
+  int nextSelectableRow(int current, int delta) const;
+  void onBar();
+  void onChip(int scope);
+  void onSave();
+  void onClear();
+
+  std::vector<uint32_t> allowedHashes_;
+  int overlayRowIndex_ = kRowFandom;
+  BarFocus barFocus_ = BarFocus::None;
+  uint8_t chipIndex_ = 0;
+  bool skipNextConfirmRelease_ = false;
+  bool isSearchSaved_ = false;
+
+  // Pickers support
+  std::vector<std::string> pickerItems_;
+  bool pickerHasNone_ = false;
+  freeink::ui::ListNav pickerNav_;
+  std::vector<freeink::ui::ListItem> pickerRowItems_;
+  static constexpr freeink::ui::ActionId ACTION_PICKER_ROW = 1;
+
+  void buildAllowedHashes(const std::string& scanPath, int maxDepth);
+  void buildFandomList(std::vector<std::string>& out) const;
+  void buildRelationshipList(const char* fandom, std::vector<std::string>& out,
+                             bool& hasNoneEntries) const;
+
+  void launchPicker(State newState, int targetSelectedIndex);
+  void buildPickerScreen(UiAppHost::UiScreen& screen);
+  void confirmPickerSelection(int selectedIndex);
+  static void pickerScreenTrampoline(UiAppHost::UiScreen& screen, void* user);
+  static void onPickerRowActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
+};
