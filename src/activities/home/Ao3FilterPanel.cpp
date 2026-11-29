@@ -735,7 +735,8 @@ void Ao3FilterPanel::renderOverlay() {
   renderer_.fillRect(0, startY, screenWidth, 1, Black);
   // Bottom edge has a 6-pixel-thick black line
   for (int i = 0; i < 6; i++) {
-    renderer_.drawLine(0, startY + overlayH - 6 + i, screenWidth, startY + overlayH - 6 + i);
+    renderer_.drawLine(0, startY + overlayH - 6 + i, screenWidth - 1,
+                       startY + overlayH - 6 + i);
   }
 
   // Margins

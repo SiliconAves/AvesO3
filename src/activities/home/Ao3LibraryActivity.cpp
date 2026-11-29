@@ -1193,7 +1193,6 @@ void Ao3LibraryActivity::rebuildViewEntries() {
     }
   }
 
-  const uint32_t t0 = millis();
   CompactIndexRecord rec;
   for (uint16_t i = 0; i < recordCount; i++) {
     if (f.read((uint8_t*)&rec, sizeof(rec)) != sizeof(rec)) break;
@@ -1207,8 +1206,6 @@ void Ao3LibraryActivity::rebuildViewEntries() {
     yield();
   }
   f.close();
-  LOG_INF("AO3L", "rebuild %lu ms, kept %u/%u, search=%d", (unsigned long)(millis() - t0),
-          (unsigned)viewEntries.size(), (unsigned)recordCount, (int)search.active());
 
   filterPanel.sortEntries(viewEntries);
   indexState = IndexState::OK;
