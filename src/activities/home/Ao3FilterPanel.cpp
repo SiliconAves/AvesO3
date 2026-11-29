@@ -1207,8 +1207,7 @@ void Ao3FilterPanel::confirmPickerSelection(int selectedIndex) {
         folderTreeRelationship_.clear();
       }
     }
-    overlayRowIndex_ = (pendingState_.fandom[0] != '\0') ? kRowRelationship : kRowSortBy;
-  } else if (state_ == State::RELATIONSHIP_PICKER) {
+    } else if (state_ == State::RELATIONSHIP_PICKER) {
     if (selectedIndex == 0) {
       pendingState_.relationship[0] = '\0';
       pendingState_.relationshipNoneOnly = false;
@@ -1225,7 +1224,6 @@ void Ao3FilterPanel::confirmPickerSelection(int selectedIndex) {
         folderTreeRelationship_ = pickerItems_[selectedIndex];
       }
     }
-    overlayRowIndex_ = kRowSortBy;
   } else if (state_ == State::SAVED_SEARCH_PICKER) {
     const auto& saved = Ao3SavedSearchStore::entries();
     if (selectedIndex >= 0 && static_cast<size_t>(selectedIndex) < saved.size()) {
@@ -1235,8 +1233,8 @@ void Ao3FilterPanel::confirmPickerSelection(int selectedIndex) {
       chipIndex_ = pendingState_.searchIn;
       isSearchSaved_ = true;
     }
-    overlayRowIndex_ = kRowConfirm;
   }
+  overlayRowIndex_ = nextSelectableRow(overlayRowIndex_, +1);
   uiHost_.closeRouting();
   pickerRowItems_.clear();
   state_ = State::OVERLAY;
