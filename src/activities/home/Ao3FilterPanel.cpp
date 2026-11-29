@@ -7,9 +7,11 @@
 #include <cstring>
 #include <functional>
 
+#include <LibraryText.h>
+
 #include "../../Ao3TagMergeStore.h"
 #include "../../components/UITheme.h"
-#include "../../components/icons/Ao3SearchBarIcons.h"
+#include "../../components/icons/Ao3searchBarIcons.h"
 #include "../../components/icons/search24.h"
 #include "../../fontIds.h"
 
@@ -37,7 +39,7 @@ void Ao3FilterPanel::open() {
 void Ao3FilterPanel::onBar() {
   overlayRowIndex_ = kRowSearch;
   chipIndex_ = pendingState_.searchIn % kChipCount;
-  barFocus_ = (pendingState_.query[0] != '\0') ? BarFocus::Query : BarFocus::Chips;
+  barFocus_ = (pendingState_.query[0] != '\0') ? BarFocus::Clear : BarFocus::Chips;
 }
 
 void Ao3FilterPanel::onChip(int scope) {
@@ -52,14 +54,21 @@ void Ao3FilterPanel::onClear() {
   pendingState_.query[0] = '\0';
   pendingState_.searchIn = 0;
   chipIndex_ = 0;
+  isSearchSaved_ = false;
   overlayRowIndex_ = kRowSearch;
   barFocus_ = BarFocus::None;
 }
 
 void Ao3FilterPanel::applySearchInput(const std::string& text, int scope) {
+  isSearchSaved_ = false;
+  if (library::fold(text).empty()) {
+    pendingState_.query[0] = '\0';
+    pendingState_.searchIn = 0;
+    return;
+  }
   strncpy(pendingState_.query, text.c_str(), sizeof(pendingState_.query) - 1);
   pendingState_.query[sizeof(pendingState_.query) - 1] = '\0';
-  pendingState_.searchIn = text.empty() ? 0 : static_cast<uint8_t>(scope % kChipCount);
+  pendingState_.searchIn = static_cast<uint8_t>(scope % kChipCount);
 }
 
 void Ao3FilterPanel::focusBar() {
@@ -81,6 +90,8 @@ void Ao3FilterPanel::resetFilter() {
   memset(activeState_.fandom, 0, sizeof(activeState_.fandom));
   memset(activeState_.relationship, 0, sizeof(activeState_.relationship));
   activeState_.relationshipNoneOnly = false;
+  memset(activeState_.query, 0, sizeof(activeState_.query));
+  activeState_.searchIn = 0;
   folderTreeFandom_.clear();
   folderTreeRelationship_.clear();
   allowedHashes_.clear();
@@ -102,6 +113,8 @@ void Ao3FilterPanel::loadState() {
   memset(activeState_.fandom, 0, 32);
   memset(activeState_.relationship, 0, 32);
   activeState_.relationshipNoneOnly = false;
+  memset(activeState_.query, 0, sizeof(activeState_.query));
+  activeState_.searchIn = 0;
   // Bookmarks default to newest-bookmarked first; the regular library stays alphabetical.
   const bool bookmarks = (mode_ == Ao3LibraryMode::BOOKMARKS);
   activeState_.sortMode = bookmarks ? SortMode::DATE_ADDED : SortMode::ALPHABETIC;
@@ -558,16 +571,20 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
         state_ = State::CLOSED;
         saveState();
 
-        const bool filterChanged =
+        const bool fandomChanged =
             strcmp(previous.fandom, activeState_.fandom) != 0 ||
             strcmp(previous.relationship, activeState_.relationship) != 0 ||
             previous.relationshipNoneOnly != activeState_.relationshipNoneOnly;
+
+        const bool searchChanged =
+            strcmp(previous.query, activeState_.query) != 0 ||
+            (activeState_.query[0] != '\0' && previous.searchIn != activeState_.searchIn);
 
         const bool sortChanged =
             previous.sortMode != activeState_.sortMode ||
             previous.ascending != activeState_.ascending;
 
-        if (filterMode_ == FilterMode::FOLDER_TREE && filterChanged) {
+        if (filterMode_ == FilterMode::FOLDER_TREE && fandomChanged) {
           allowedHashes_.clear();
           if (activeState_.fandom[0] != '\0') {
             std::string scanPath = ao3Folder_;
@@ -585,7 +602,7 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
           }
         }
 
-        if (filterChanged) return LoopOutcome::FILTER_CHANGED;
+        if (fandomChanged || searchChanged) return LoopOutcome::FILTER_CHANGED;
         if (sortChanged) return LoopOutcome::SORT_CHANGED;
         hostActivity_.requestUpdate(true);
         return LoopOutcome::HANDLED;
@@ -781,7 +798,7 @@ void Ao3FilterPanel::renderOverlay() {
         }
 
         const uint8_t* bookmarkBits =
-            isSearchSaved_ ? BookmarkFilled24IconBits : Bookmark24IconBits;
+            isSearchSaved_ ? BookmarkOff24IconBits : Bookmark24IconBits;
         drawBarIcon(bookmarkBits, saveX, !savePill);
         drawBarIcon(X24IconBits, clearX, !clearPill);
 

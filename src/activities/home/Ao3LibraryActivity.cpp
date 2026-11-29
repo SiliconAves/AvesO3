@@ -12,6 +12,7 @@
 #include <new>
 
 #include "../../Ao3Librarian.h"
+#include "../../Ao3Search.h"
 #include "../../Ao3TagMergeStore.h"
 #include "../../CrossPointState.h"
 #include "../../MappedInputManager.h"
@@ -744,7 +745,7 @@ void Ao3LibraryActivity::renderLibrary(RenderLock& lock) {
   }
 
   if (indexState == IndexState::MISSING || (indexState == IndexState::OK && viewEntries.empty())) {
-    if (filterPanel.hasActiveFilter()) {
+    if (filterPanel.hasActiveFilter() || filterPanel.hasActiveSearch()) {
       renderer.drawCenteredText(UI_10_FONT_ID, renderer.getScreenHeight() / 2 - 12,
                                 "No matches for current filter.");
     } else if (mode_ == Ao3LibraryMode::BOOKMARKS) {
@@ -1171,6 +1172,8 @@ void Ao3LibraryActivity::rebuildViewEntries() {
   }
 
   const FilterHashes filterHashes = filterPanel.prepareForRebuild();
+  const SearchFilter search =
+      SearchFilter::from(filterPanel.activeQuery(), filterPanel.activeSearchScope());
   viewEntries.reserve(recordCount);
 
   bool hideFinished = false;
@@ -1187,6 +1190,7 @@ void Ao3LibraryActivity::rebuildViewEntries() {
     }
   }
 
+  const uint32_t t0 = millis();
   CompactIndexRecord rec;
   for (uint16_t i = 0; i < recordCount; i++) {
     if (f.read((uint8_t*)&rec, sizeof(rec)) != sizeof(rec)) break;
@@ -1194,12 +1198,14 @@ void Ao3LibraryActivity::rebuildViewEntries() {
     // Skip finished (never in bookmarks)
     if (hideFinished && mode_ == Ao3LibraryMode::REGULAR && (rec.flags & 0x02)) continue;
     ViewEntry v = buildViewEntry(rec);
-    if (filterPanel.passesFilter(v, filterHashes)) {
+    if (filterPanel.passesFilter(v, filterHashes) && (!search.active() || search.matches(rec))) {
       viewEntries.push_back(v);
     }
     yield();
   }
   f.close();
+  LOG_INF("AO3L", "rebuild %lu ms, kept %u/%u, search=%d", (unsigned long)(millis() - t0),
+          (unsigned)viewEntries.size(), (unsigned)recordCount, (int)search.active());
 
   filterPanel.sortEntries(viewEntries);
   indexState = IndexState::OK;

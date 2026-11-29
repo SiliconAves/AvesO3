@@ -66,9 +66,12 @@ class Ao3FilterPanel {
     return state_ == State::FANDOM_PICKER || state_ == State::RELATIONSHIP_PICKER;
   }
 
-  // Search bar keyboard helpers
+  // Search bar helpers & active search accessors
   const char* pendingQuery() const { return pendingState_.query; }
   int pendingSearchScope() const { return chipIndex_; }
+  const char* activeQuery() const { return activeState_.query; }
+  uint8_t activeSearchScope() const { return activeState_.searchIn; }
+  bool hasActiveSearch() const { return activeState_.query[0] != '\0'; }
   void applySearchInput(const std::string& text, int scope);
   void focusBar();
 
