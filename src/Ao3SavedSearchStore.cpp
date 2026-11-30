@@ -137,12 +137,14 @@ void Ao3SavedSearchStore::removeAt(size_t index) {
 }
 
 std::string Ao3SavedSearchStore::formatLabel(const SavedSearchEntry& entry) {
-  std::string label(entry.query);
+  const char* prefix = "";
   switch (entry.scope) {
-    case 1: label += " [Title]"; break;
-    case 2: label += " [Author]"; break;
-    case 3: label += " [Series]"; break;
+    case 1: prefix = "[Title] "; break;
+    case 2: prefix = "[Author] "; break;
+    case 3: prefix = "[Series] "; break;
     default: break;  // All: no square bracket category
   }
+  std::string label(prefix);
+  label += entry.query;
   return label;
 }

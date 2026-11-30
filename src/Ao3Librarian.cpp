@@ -7,6 +7,7 @@
 #include <functional>
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <cstring>
 
 namespace {
@@ -784,6 +785,12 @@ bool Ao3Librarian::scrape(const Epub& epub, bool force) {
     rec.seriesPart = meta->seriesPart;
     rec.cacheHash  = static_cast<uint32_t>(
                          std::hash<std::string>{}(epub.getPath()));
+    rec.flags      = AO3_FLAG_HAS_META;
+    if (meta->rating == 'E') rec.flags |= AO3_FLAG_EXPLICIT;
+    if (meta->isCompleted) {
+      rec.flags |= AO3_FLAG_COMPLETED;
+      if (meta->chapterCount == 1) rec.flags |= AO3_FLAG_ONESHOT;
+    }
 
     if (!writeIndexRecord(rec, Ao3Paths::indexPathFor(epub.getPath()))) {
         return false;
@@ -1005,6 +1012,7 @@ bool Ao3Librarian::writeIndexRecord(const CompactIndexRecord& rec, const char* i
 
     int32_t  updateSlot     = -1;
     uint32_t preservedSeq   = 0;
+    uint8_t  preservedFlags = 0;
     int32_t  freeSlot       = -1;
     uint16_t liveCount      = 0;
     CompactIndexRecord existing;
@@ -1017,8 +1025,9 @@ bool Ao3Librarian::writeIndexRecord(const CompactIndexRecord& rec, const char* i
         } else {
             liveCount++;
             if (existing.cacheHash == rec.cacheHash) {
-                updateSlot   = i;
-                preservedSeq = existing.addedSequence;
+                updateSlot     = i;
+                preservedSeq   = existing.addedSequence;
+                preservedFlags = existing.flags & AO3_FLAG_FINISHED;
             }
         }
     }
@@ -1027,6 +1036,7 @@ bool Ao3Librarian::writeIndexRecord(const CompactIndexRecord& rec, const char* i
 
     if (updateSlot >= 0) {
         recToWrite.addedSequence = preservedSeq;
+        recToWrite.flags |= preservedFlags;
         f.seek(offsetOf(updateSlot));
         f.write((uint8_t*)&recToWrite, sizeof(recToWrite));
         f.close();
@@ -1181,6 +1191,8 @@ int Ao3Librarian::sanitizeIndex(const char* indexPath) {
         sidecarPath += "/ao3_library_info";
 
         bool valid = false;
+        bool needsMetaBackfill = !(rec.flags & AO3_FLAG_HAS_META);
+        uint8_t metaFlags = AO3_FLAG_HAS_META;
         // A missing sidecar makes openFileForRead fail, so no separate exists() check.
         // Read only the filepath field — avoids a full 1232-byte struct on the stack.
         HalFile sf;
@@ -1191,6 +1203,21 @@ int Ao3Librarian::sanitizeIndex(const char* indexPath) {
                 sf.read((uint8_t*)filepath, kFilepathLen - 1);
                 if (filepath[0] != '\0' && Storage.exists(filepath)) {
                     valid = true;
+                    // If the sidecar is valid but the index record is missing meta flags, backfill them.
+                    if (needsMetaBackfill) {
+                        uint8_t hdr[offsetof(Ao3LibraryMetadata, seriesPart)] = {};
+                        if (sf.seek(0) && sf.read(hdr, sizeof(hdr)) == sizeof(hdr)) {
+                            const char rating = static_cast<char>(hdr[offsetof(Ao3LibraryMetadata, rating)]);
+                            const bool isCompleted = hdr[offsetof(Ao3LibraryMetadata, isCompleted)] != 0;
+                            uint16_t chapterCount = 0;
+                            memcpy(&chapterCount, hdr + offsetof(Ao3LibraryMetadata, chapterCount), sizeof(chapterCount));
+                            if (rating == 'E') metaFlags |= AO3_FLAG_EXPLICIT;
+                            if (isCompleted) {
+                                metaFlags |= AO3_FLAG_COMPLETED;
+                                if (chapterCount == 1) metaFlags |= AO3_FLAG_ONESHOT;
+                            }
+                        }
+                    }
                 }
             }
             sf.close();
@@ -1202,6 +1229,10 @@ int Ao3Librarian::sanitizeIndex(const char* indexPath) {
             f.write((uint8_t*)&rec, sizeof(rec));
             tombstoned++;
             LOG_DBG("AO3L", "sanitizeIndex: tombstoned ghost record (hash %u)", rec.cacheHash);
+        } else if (needsMetaBackfill) {
+            rec.flags |= metaFlags;
+            f.seek(offsetOf(i));
+            f.write((uint8_t*)&rec, sizeof(rec));
         }
 
         yield();

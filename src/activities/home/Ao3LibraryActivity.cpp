@@ -748,7 +748,8 @@ void Ao3LibraryActivity::renderLibrary(RenderLock& lock) {
   }
 
   if (indexState == IndexState::MISSING || (indexState == IndexState::OK && viewEntries.empty())) {
-    if (filterPanel.hasActiveFilter() || filterPanel.hasActiveSearch()) {
+    if (filterPanel.hasActiveFilter() || filterPanel.hasActiveRatingStatusFilter() ||
+        filterPanel.hasActiveSearch()) {
       renderer.drawCenteredText(UI_10_FONT_ID, renderer.getScreenHeight() / 2 - 12,
                                 "No matches for current filter.");
     } else if (mode_ == Ao3LibraryMode::BOOKMARKS) {

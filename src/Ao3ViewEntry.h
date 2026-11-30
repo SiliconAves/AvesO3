@@ -21,7 +21,7 @@ inline uint32_t fnv1a(const char* str) {
  *        from ao3_library_index.bin at library startup.
  *
  * 46 bytes packed (pragma pack 1).
- * 46 × 1000 books = 46 KB peak RAM.
+ * 46 × 1000 books = 49 KB peak RAM.
  */
 #pragma pack(push, 1)
 struct ViewEntry {
@@ -35,6 +35,7 @@ struct ViewEntry {
     uint16_t seriesPart;     // position within series, 0 if not in a series
     char     title[12];      // first 11 chars of title, null-terminated (alphabetic sort)
     char     authorKey[8];   // first 7 chars of author lowercased (author sort)
+    uint8_t  flags;          // copied from CompactIndexRecord.flags
 };
 #pragma pack(pop)
 
@@ -60,5 +61,6 @@ inline ViewEntry buildViewEntry(const CompactIndexRecord& rec) {
     v.rel1Hash      = fnv1a(rec.relationship1);
     v.rel2Hash      = fnv1a(rec.relationship2);
     v.cacheHash     = rec.cacheHash;
+    v.flags         = rec.flags;
     return v;
 }

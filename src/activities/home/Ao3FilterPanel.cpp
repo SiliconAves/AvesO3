@@ -104,6 +104,8 @@ void Ao3FilterPanel::resetFilter() {
   activeState_.relationshipNoneOnly = false;
   memset(activeState_.query, 0, sizeof(activeState_.query));
   activeState_.searchIn = 0;
+  activeState_.explicitFilter = 0;
+  activeState_.statusMask = 0x07;
   folderTreeFandom_.clear();
   folderTreeRelationship_.clear();
   allowedHashes_.clear();
@@ -127,6 +129,8 @@ void Ao3FilterPanel::loadState() {
   activeState_.relationshipNoneOnly = false;
   memset(activeState_.query, 0, sizeof(activeState_.query));
   activeState_.searchIn = 0;
+  activeState_.explicitFilter = 0;
+  activeState_.statusMask = 0x07;
   // Bookmarks default to newest-bookmarked first; the regular library stays alphabetical.
   const bool bookmarks = (mode_ == Ao3LibraryMode::BOOKMARKS);
   activeState_.sortMode = bookmarks ? SortMode::DATE_ADDED : SortMode::ALPHABETIC;
@@ -144,6 +148,10 @@ void Ao3FilterPanel::loadState() {
   strncpy(activeState_.fandom, doc["fandom"] | "", 31);
   strncpy(activeState_.relationship, doc["relationship"] | "", 31);
   activeState_.relationshipNoneOnly = doc["relationshipNoneOnly"] | false;
+  activeState_.explicitFilter = doc["explicitFilter"] | 0;
+  if (activeState_.explicitFilter > 2) activeState_.explicitFilter = 0;
+  const uint8_t savedStatus = doc["statusMask"] | 0x07;
+  activeState_.statusMask = (savedStatus & 0x07) ? (savedStatus & 0x07) : 0x07;
   activeState_.sortMode = static_cast<SortMode>(doc["sortMode"] | 0);
   activeState_.ascending = doc["ascending"] | true;
 
@@ -179,6 +187,8 @@ void Ao3FilterPanel::saveState() const {
   doc["fandom"] = activeState_.fandom;
   doc["relationship"] = activeState_.relationship;
   doc["relationshipNoneOnly"] = activeState_.relationshipNoneOnly;
+  doc["explicitFilter"] = activeState_.explicitFilter;
+  doc["statusMask"] = activeState_.statusMask;
   doc["sortMode"] = static_cast<uint8_t>(activeState_.sortMode);
   doc["ascending"] = activeState_.ascending;
   doc["filterMode"] = static_cast<uint8_t>(filterMode_);
@@ -263,10 +273,10 @@ FilterHashes Ao3FilterPanel::prepareForRebuild() {
 
 bool Ao3FilterPanel::passesFilter(const ViewEntry& v, const FilterHashes& h) const {
   if (filterMode_ == FilterMode::FOLDER_TREE) {
-    return std::binary_search(allowedHashes_.begin(), allowedHashes_.end(), v.cacheHash);
-  }
-
-  if (h.fandomActive) {
+    if (!std::binary_search(allowedHashes_.begin(), allowedHashes_.end(), v.cacheHash)) {
+      return false;
+    }
+  } else if (h.fandomActive) {
     if (Ao3TagMergeStore::resolveFandom(v.fandomHash) != h.fandomHash) return false;
     if (h.relationshipNoneOnly) {
       if (v.rel1Hash != 0 || v.rel2Hash != 0) return false;
@@ -277,6 +287,20 @@ bool Ao3FilterPanel::passesFilter(const ViewEntry& v, const FilterHashes& h) con
       }
     }
   }
+
+  if (h.explicitFilter == 1) {
+    if (!(v.flags & AO3_FLAG_EXPLICIT)) return false;
+  } else if (h.explicitFilter == 2) {
+    if (v.flags & AO3_FLAG_EXPLICIT) return false;
+  }
+
+  if (h.statusMask != 0x07 && (v.flags & AO3_FLAG_HAS_META)) {
+    const uint8_t entryBit = (v.flags & AO3_FLAG_ONESHOT)
+                                 ? 0x04
+                                 : ((v.flags & AO3_FLAG_COMPLETED) ? 0x01 : 0x02);
+    if (!(h.statusMask & entryBit)) return false;
+  }
+
   return true;
 }
 
@@ -564,6 +588,8 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
           }
           launchPicker(State::RELATIONSHIP_PICKER, targetIdx);
         }
+      } else if (overlayRowIndex_ == kRowRatingStatus) {
+        launchRatingStatusPicker();
       } else if (overlayRowIndex_ == kRowSavedSearches) {
         const auto& saved = Ao3SavedSearchStore::entries();
         if (!saved.empty()) {
@@ -598,6 +624,14 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
         state_ = State::CLOSED;
         saveState();
 
+        if ((activeState_.statusMask & 0x07) == 0) {
+          activeState_.statusMask = 0x07;
+        }
+        const uint8_t prevStatus = (previous.statusMask & 0x07) ? (previous.statusMask & 0x07) : 0x07;
+        const bool ratingStatusChanged =
+            previous.explicitFilter != activeState_.explicitFilter ||
+            prevStatus != activeState_.statusMask;
+
         const bool fandomChanged =
             strcmp(previous.fandom, activeState_.fandom) != 0 ||
             strcmp(previous.relationship, activeState_.relationship) != 0 ||
@@ -629,7 +663,7 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
           }
         }
 
-        if (fandomChanged || searchChanged) return LoopOutcome::FILTER_CHANGED;
+        if (fandomChanged || ratingStatusChanged || searchChanged) return LoopOutcome::FILTER_CHANGED;
         if (sortChanged) return LoopOutcome::SORT_CHANGED;
         hostActivity_.requestUpdate(true);
         return LoopOutcome::HANDLED;
@@ -667,6 +701,12 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
 
   // 3. Back button (also triggered by touch left-to-right edge swipe gesture)
   if (mappedInput_.wasReleased(MappedInputManager::Button::Back)) {
+    if (state_ == State::RATING_STATUS_PICKER) {
+      if ((pendingState_.statusMask & 0x07) == 0) {
+        pendingState_.statusMask = 0x07;
+      }
+      overlayRowIndex_ = nextSelectableRow(overlayRowIndex_, +1);
+    }
     uiHost_.closeRouting();
     pickerRowItems_.clear();
     state_ = State::OVERLAY;
@@ -830,15 +870,14 @@ void Ao3FilterPanel::renderOverlay() {
         drawBarIcon(bookmarkBits, saveX, !savePill);
         drawBarIcon(X24IconBits, clearX, !clearPill);
 
-        static constexpr const char* kScopeSuffixes[kChipCount] = {
-            "", " [Title]", " [Author]", " [Series]"};
-        const char* suffix = kScopeSuffixes[pendingState_.searchIn % kChipCount];
-        const int suffixW = (suffix[0] != '\0') ? renderer_.getTextWidth(UI_10_FONT_ID, suffix) : 0;
-        const int maxQueryW = std::max(0, (saveX - 14) - textX - suffixW);
+        static constexpr const char* kScopePrefixes[kChipCount] = {
+            "", "[Title] ", "[Author] ", "[Series] "};
+        const char* prefix = kScopePrefixes[pendingState_.searchIn % kChipCount];
+        const int prefixW = (prefix[0] != '\0') ? renderer_.getTextWidth(UI_10_FONT_ID, prefix) : 0;
+        const int maxQueryW = std::max(0, (saveX - 14) - textX - prefixW);
 
-        std::string displayQuery =
-            renderer_.truncatedText(UI_10_FONT_ID, pendingState_.query, maxQueryW);
-        displayQuery += suffix;
+        std::string displayQuery = prefix;
+        displayQuery += renderer_.truncatedText(UI_10_FONT_ID, pendingState_.query, maxQueryW);
 
         if (queryPill) {
           const int queryW = renderer_.getTextWidth(UI_10_FONT_ID, displayQuery.c_str());
@@ -926,6 +965,27 @@ void Ao3FilterPanel::renderOverlay() {
   drawOverlayRow(kRowRelationship, "Relationship", relVal.c_str(),
                  isRowDisabled(kRowRelationship));
 
+  // Rating & Status
+  std::string rsVal;
+  const uint8_t statusBits = pendingState_.statusMask & 0x07;
+  const bool statusFiltered = (statusBits != 0 && statusBits != 0x07);
+  if (pendingState_.explicitFilter == 1) {
+    rsVal = statusFiltered ? "Explicit" : "Explicit Only";
+  } else if (pendingState_.explicitFilter == 2) {
+    rsVal = "No Explicit";
+  }
+  if (statusFiltered) {
+    auto appendPart = [&](const char* part) {
+      if (!rsVal.empty()) rsVal += ", ";
+      rsVal += part;
+    };
+    if (statusBits & 0x01) appendPart("Completed");
+    if (statusBits & 0x02) appendPart("WIPs");
+    if (statusBits & 0x04) appendPart("One-Shots");
+  }
+  std::string rsDisplay = getTruncatedValue(rsVal.c_str());
+  drawOverlayRow(kRowRatingStatus, "Rating & Status", rsDisplay.c_str());
+
   // Saved Searches (disabled if none saved)
   const auto& savedSearches = Ao3SavedSearchStore::entries();
   std::string savedVal = "None";
@@ -976,10 +1036,10 @@ void Ao3FilterPanel::renderOverlay() {
 
 void Ao3FilterPanel::renderPicker() {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  const char* title = (state_ == State::FANDOM_PICKER)
-                          ? "Select Fandom"
-                          : (state_ == State::RELATIONSHIP_PICKER ? "Select Relationship"
-                                                                  : "Saved Searches");
+  const char* title = "Saved Searches";
+  if (state_ == State::FANDOM_PICKER) title = "Select Fandom";
+  else if (state_ == State::RELATIONSHIP_PICKER) title = "Select Relationship";
+  else if (state_ == State::RATING_STATUS_PICKER) title = "Rating & Status";
 
   renderer_.clearScreen();
   GUI.drawHeader(renderer_, Rect{0, metrics.topPadding, renderer_.getScreenWidth(), metrics.headerHeight},
@@ -995,8 +1055,9 @@ void Ao3FilterPanel::renderPicker() {
     uiHost_.renderUi();
   }
 
-  const auto labels =
-      mappedInput_.mapLabels(tr(STR_BACK), tr(STR_CONFIRM), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+  const char* backLabel = (state_ == State::RATING_STATUS_PICKER) ? "« Save" : tr(STR_BACK);
+  const auto labels = 
+      mappedInput_.mapLabels(backLabel, tr(STR_CONFIRM), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer_, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   renderer_.displayBuffer();
 }
@@ -1187,7 +1248,66 @@ void Ao3FilterPanel::launchPicker(State newState, int targetSelectedIndex) {
   state_ = newState;
 }
 
+void Ao3FilterPanel::syncRatingStatusItems() {
+  if (pickerRowItems_.size() != 5) return;
+  pickerRowItems_[0].toggleChecked = (pendingState_.explicitFilter == 1);
+  pickerRowItems_[1].toggleChecked = (pendingState_.explicitFilter == 2);
+  pickerRowItems_[2].toggleChecked = (pendingState_.statusMask & 0x01) != 0;
+  pickerRowItems_[3].toggleChecked = (pendingState_.statusMask & 0x02) != 0;
+  pickerRowItems_[4].toggleChecked = (pendingState_.statusMask & 0x04) != 0;
+}
+
+void Ao3FilterPanel::launchRatingStatusPicker() {
+  static constexpr const char* kLabels[5] = {
+      "Explicit Only",
+      "Exclude Explicit",
+      "Completed",
+      "WIPs",
+      "One-Shots",
+  };
+  pickerItems_.assign(kLabels, kLabels + 5);
+  pickerRowItems_.clear();
+  pickerRowItems_.resize(5);
+  for (int i = 0; i < 5; ++i) {
+    pickerRowItems_[i].label = kLabels[i];
+    pickerRowItems_[i].actionValue = static_cast<int16_t>(i);
+    pickerRowItems_[i].toggle = true;
+  }
+  pickerRowItems_[0].sectionHeading = "Rating";
+  pickerRowItems_[2].sectionHeading = "Status";
+  syncRatingStatusItems();
+
+  pickerNav_.reset();
+  pickerNav_.selected = 0;
+  pickerNav_.follow(pickerItems_.size());
+
+  uiHost_.resetUi();
+  uiHost_.app.on(ACTION_PICKER_ROW, &Ao3FilterPanel::onPickerRowActionTrampoline, this);
+  uiHost_.app.setScreen(&Ao3FilterPanel::pickerScreenTrampoline, this);
+
+  state_ = State::RATING_STATUS_PICKER;
+}
+
 void Ao3FilterPanel::confirmPickerSelection(int selectedIndex) {
+  if (state_ == State::RATING_STATUS_PICKER) {
+    if (selectedIndex == 0) {
+      pendingState_.explicitFilter = (pendingState_.explicitFilter == 1) ? 0 : 1;
+    } else if (selectedIndex == 1) {
+      pendingState_.explicitFilter = (pendingState_.explicitFilter == 2) ? 0 : 2;
+    } else if (selectedIndex == 2) {
+      pendingState_.statusMask ^= 0x01;
+    } else if (selectedIndex == 3) {
+      pendingState_.statusMask ^= 0x02;
+    } else if (selectedIndex == 4) {
+      pendingState_.statusMask ^= 0x04;
+    }
+    if (selectedIndex >= 0 && selectedIndex < 5) {
+      pickerNav_.selected = selectedIndex;
+    }
+    syncRatingStatusItems();
+    hostActivity_.requestUpdate(true);
+    return;
+  }
   if (state_ == State::FANDOM_PICKER) {
     if (selectedIndex == 0) {
       pendingState_.fandom[0] = '\0';

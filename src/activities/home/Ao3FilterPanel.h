@@ -17,6 +17,8 @@ struct FilterHashes {
   bool relationshipActive;
   uint32_t relationshipHash;
   bool relationshipNoneOnly;
+  uint8_t explicitFilter;
+  uint8_t statusMask;
 };
 
 inline FilterHashes computeFilterHashes(const SortFilterState& state) {
@@ -26,6 +28,8 @@ inline FilterHashes computeFilterHashes(const SortFilterState& state) {
   h.relationshipActive = state.relationship[0] != '\0';
   h.relationshipHash = h.relationshipActive ? fnv1a(state.relationship) : 0;
   h.relationshipNoneOnly = state.relationshipNoneOnly;
+  h.explicitFilter = state.explicitFilter;
+  h.statusMask = (state.statusMask & 0x07) ? (state.statusMask & 0x07) : 0x07;
   return h;
 }
 
@@ -64,7 +68,7 @@ class Ao3FilterPanel {
   bool isOverlayOpen() const { return state_ == State::OVERLAY; }
   bool isFullScreen() const {
     return state_ == State::FANDOM_PICKER || state_ == State::RELATIONSHIP_PICKER ||
-           state_ == State::SAVED_SEARCH_PICKER;
+           state_ == State::RATING_STATUS_PICKER || state_ == State::SAVED_SEARCH_PICKER;
   }
 
   // Search bar helpers & active search accessors
@@ -79,6 +83,9 @@ class Ao3FilterPanel {
   // Active filter inspection (used by library header & empty-state text)
   const char* activeFandom() const { return activeState_.fandom; }
   bool hasActiveFilter() const { return activeState_.fandom[0] != '\0'; }
+  bool hasActiveRatingStatusFilter() const {
+    return activeState_.explicitFilter != 0 || (activeState_.statusMask & 0x07) != 0x07;
+  }
 
   // Filtering & sorting helpers for Ao3LibraryActivity::viewEntries
   FilterHashes prepareForRebuild();
@@ -96,6 +103,7 @@ class Ao3FilterPanel {
     OVERLAY,
     FANDOM_PICKER,
     RELATIONSHIP_PICKER,
+    RATING_STATUS_PICKER,
     SAVED_SEARCH_PICKER
   };
 
@@ -121,6 +129,7 @@ class Ao3FilterPanel {
     kRowSearch = 0,
     kRowFandom,
     kRowRelationship,
+    kRowRatingStatus,
     kRowSavedSearches,
     kRowSortBy,
     kRowOrder,
@@ -142,10 +151,11 @@ class Ao3FilterPanel {
       {16, 40},   // kRowSearch
       {109, 34},  // kRowFandom
       {149, 34},  // kRowRelationship
-      {189, 34},  // kRowSavedSearches
-      {249, 34},  // kRowSortBy
-      {289, 34},  // kRowOrder
-      {344, 36},  // kRowConfirm
+      {189, 34},  // kRowRatingStatus
+      {229, 34},  // kRowSavedSearches
+      {289, 34},  // kRowSortBy
+      {329, 34},  // kRowOrder
+      {384, 36},  // kRowConfirm
   };
 
   static constexpr int overlayHeight() {
@@ -228,6 +238,8 @@ class Ao3FilterPanel {
                              bool& hasNoneEntries) const;
 
   void launchPicker(State newState, int targetSelectedIndex);
+  void launchRatingStatusPicker();
+  void syncRatingStatusItems();
   void buildPickerScreen(UiAppHost::UiScreen& screen);
   void confirmPickerSelection(int selectedIndex);
   static void pickerScreenTrampoline(UiAppHost::UiScreen& screen, void* user);
