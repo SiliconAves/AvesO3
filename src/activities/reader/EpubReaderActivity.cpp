@@ -730,9 +730,13 @@ void EpubReaderActivity::loop() {
   }
 
   if (longPress && SETTINGS.longPressButtonBehavior == SETTINGS.ORIENTATION_CHANGE) {
+    // Page keys swap prev/next in INVERTED and LANDSCAPE_CCW. Undo that here so each physical key
+    // keeps one turning direction and steps through all four orientations.
+    const bool pageKey = !touch.prev && !touch.next && !mappedInput.wasReleased(MappedInputManager::Button::Power);
+    const bool stepBack = nextTriggered != (pageKey && mappedInput.isNavDirectionSwapped());
     const uint8_t newOrientation =
-        nextTriggered ? (SETTINGS.orientation - 1 + SETTINGS.ORIENTATION_COUNT) % SETTINGS.ORIENTATION_COUNT
-                      : (SETTINGS.orientation + 1) % SETTINGS.ORIENTATION_COUNT;
+        stepBack ? (SETTINGS.orientation - 1 + SETTINGS.ORIENTATION_COUNT) % SETTINGS.ORIENTATION_COUNT
+                 : (SETTINGS.orientation + 1) % SETTINGS.ORIENTATION_COUNT;
     applyOrientation(newOrientation);
     orientationHoldActive = true;
     requestUpdate();
