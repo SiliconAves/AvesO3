@@ -694,6 +694,20 @@ void EpubReaderActivity::loop() {
     return;
   }
 
+  if (orientationHoldActive) {
+    using Button = MappedInputManager::Button;
+    // These four logical buttons cover every physical page button in any orientation.
+    if (mappedInput.isPressed(Button::Left) || mappedInput.isPressed(Button::Right) ||
+        mappedInput.isPressed(Button::PageBack) || mappedInput.isPressed(Button::PageForward)) {
+      return;
+    }
+    // This frame carries the release: swallow it, and drop the suppression left on the
+    // logical button that no longer maps to the released key.
+    orientationHoldActive = false;
+    mappedInput.clearSuppressedReleases();
+    return;
+  }
+
   auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);
   prevTriggered = prevTriggered || touch.prev;
   nextTriggered = nextTriggered || touch.next;
@@ -720,6 +734,7 @@ void EpubReaderActivity::loop() {
         nextTriggered ? (SETTINGS.orientation - 1 + SETTINGS.ORIENTATION_COUNT) % SETTINGS.ORIENTATION_COUNT
                       : (SETTINGS.orientation + 1) % SETTINGS.ORIENTATION_COUNT;
     applyOrientation(newOrientation);
+    orientationHoldActive = true;
     requestUpdate();
     return;
   }

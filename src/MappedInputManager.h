@@ -50,6 +50,9 @@ class MappedInputManager {
   // One-shot threshold event while the button is down; consumes its release.
   bool wasLongPressed(Button button, unsigned long thresholdMs) const;
   bool consumeSuppressedRelease() const;
+  // Forgets pending release suppressions. Needed after the button mapping changed
+  // mid-hold (a rotation), when the suppressed logical button no longer matches.
+  void clearSuppressedReleases() const { suppressedReleaseButtons = 0; }
   bool isPressed(Button button) const;
   bool hasTouch() const;
   bool wasScreenTapped(int& x, int& y) const;

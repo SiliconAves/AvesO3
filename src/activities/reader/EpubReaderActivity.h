@@ -169,6 +169,10 @@ class EpubReaderActivity final : public ReaderActivity {
   void applyOrientation(uint8_t orientation);
   void applyInitialOrientation() override;
   uint8_t appliedOrientation = 0;
+  // Set when a long press rotated the page. Page buttons follow the orientation on
+  // touch boards, so the still-held button changes meaning after the rotation;
+  // ignore page input until every page button is up again.
+  bool orientationHoldActive = false;
 
   bool loadBook() override;
   std::string getBookTitle() const override { return epub ? epub->getTitle() : ""; }
