@@ -139,35 +139,6 @@ Black with Checkmark: Finished reading<br>
 NAVIGATION: Press the **BACK BUTTON** to show more menu options.
 <br clear="left"/>
 
-## Installing
-1. Download the .bin file from the Releases section
-2. Connect your Xteink X4 to your computer via USB-C and wake/unlock the device
-3. Go to https://xteink.dve.al/ and click "Flash CrossPoint firmware"
-
-To revert back to the official firmware, you can flash the latest official firmware from https://xteink.dve.al/, or swap
-back to the other partition using the "Swap boot partition" button here https://xteink.dve.al/debug.
-
-### Data caching
-
-The first time chapters of a book are loaded, they are cached to the SD card. Subsequent loads are served from the
-cache. This cache directory exists at `.crosspoint` on the SD card. The structure is as follows:
-
-```text
-.crosspoint/
-├── epub_12471232/               # Each EPUB is cached to a subdirectory named `epub_<hash>`
-│   ├── progress.bin             # Stores reading progress (chapter, page, etc.)
-|   ├── ao3-info.bin             # Stores information for chapter syncing
-|   ├── ao3-library-info.bin     # Stores information for displaying the AO3 Library
-│   ├── cover.bmp                # Book cover image (once generated)
-│   ├── book.bin                 # Book metadata (title, author, spine, table of contents, etc.)
-│   └── sections/                # All chapter data is stored in the sections subdirectory
-│       ├── 0.bin                # Chapter data (screen count, all text layout info, etc.)
-│       ├── 1.bin                #     files are named by their index in the spine
-│       └── ...
-├── settings.json        # device settings
-├── state.json           # resume/runtime state
-└── recent.json          # recent books list
-```
-
-Removing `/.crosspoint` clears all cached metadata and forces a full regeneration on next open. Book deletes, overwrites, and moves done through the firmware or web UI clear or re-key matching caches; manual SD-card edits may leave stale cache directories behind.
-
+## Tipping
+If you like AvesO3, feel free to send a tip here: <br><br> 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/E2G82ALOL3)
