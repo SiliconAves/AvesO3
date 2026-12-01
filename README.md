@@ -7,7 +7,13 @@
 > Send to AvesO3 extension for seamless AO3 fic transfer is live. Download it from its Firefox Extension page: https://addons.mozilla.org/en-US/firefox/addon/send-to-aveso3/. Source code and step by step instructions are available at https://github.com/SiliconAves/Send-to-AvesO3.
 
 
-<img src="docs/images/AvesO3/AvesO3cover.jpg" width="100%">
+<img src="docs/images/AvesO3/AvesO3cover.jpg" width="100%"><br> 
+
+<div align="center">
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/E2G82ALOL3)
+
+</div>
 
 
 - [x] **AO3-style library browser**, complete with summary and metadata square. You can add **up to 1000 books** to the AO3 library.
@@ -139,6 +145,3 @@ Black with Checkmark: Finished reading<br>
 NAVIGATION: Press the **BACK BUTTON** to show more menu options.
 <br clear="left"/>
 
-## Tipping
-If you like AvesO3, feel free to send a tip here: <br><br> 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/E2G82ALOL3)
