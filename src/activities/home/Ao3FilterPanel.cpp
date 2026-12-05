@@ -701,16 +701,7 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
 
   // 3. Back button (also triggered by touch left-to-right edge swipe gesture)
   if (mappedInput_.wasReleased(MappedInputManager::Button::Back)) {
-    if (state_ == State::RATING_STATUS_PICKER) {
-      if ((pendingState_.statusMask & 0x07) == 0) {
-        pendingState_.statusMask = 0x07;
-      }
-      overlayRowIndex_ = nextSelectableRow(overlayRowIndex_, +1);
-    }
-    uiHost_.closeRouting();
-    pickerRowItems_.clear();
-    state_ = State::OVERLAY;
-    hostActivity_.requestUpdate(true);
+    closePicker();
     return LoopOutcome::HANDLED;
   }
 
@@ -1222,10 +1213,27 @@ void Ao3FilterPanel::pickerScreenTrampoline(UiAppHost::UiScreen& screen, void* u
   static_cast<Ao3FilterPanel*>(user)->buildPickerScreen(screen);
 }
 
+void Ao3FilterPanel::closePicker() {
+  if (state_ == State::RATING_STATUS_PICKER) {
+    if ((pendingState_.statusMask & 0x07) == 0) {
+      pendingState_.statusMask = 0x07;
+    }
+    overlayRowIndex_ = nextSelectableRow(overlayRowIndex_, +1);
+  }
+  uiHost_.closeRouting();
+  pickerRowItems_.clear();
+  state_ = State::OVERLAY;
+  hostActivity_.requestUpdate(true);
+}
+
 void Ao3FilterPanel::onPickerRowActionTrampoline(const freeink::ui::ActionEvent& event,
                                                  void* user) {
   if (event.action == ACTION_PICKER_ROW) {
     static_cast<Ao3FilterPanel*>(user)->confirmPickerSelection(event.value);
+  } else if (event.action == ACTION_PICKER_BACK) {
+    auto* self = static_cast<Ao3FilterPanel*>(user);
+    self->uiHost_.app.clearTapFlash();
+    self->closePicker();
   }
 }
 
@@ -1283,6 +1291,7 @@ void Ao3FilterPanel::launchRatingStatusPicker() {
 
   uiHost_.resetUi();
   uiHost_.app.on(ACTION_PICKER_ROW, &Ao3FilterPanel::onPickerRowActionTrampoline, this);
+  uiHost_.app.on(ACTION_PICKER_BACK, &Ao3FilterPanel::onPickerRowActionTrampoline, this);
   uiHost_.app.setScreen(&Ao3FilterPanel::pickerScreenTrampoline, this);
 
   state_ = State::RATING_STATUS_PICKER;
@@ -1368,6 +1377,11 @@ void Ao3FilterPanel::buildPickerScreen(UiAppHost::UiScreen& screen) {
       0,
       static_cast<int16_t>(metrics.buttonHintsHeight),
       0});
+
+  if (state_ == State::RATING_STATUS_PICKER && mappedInput_.hasTouch()) {
+    static constexpr freeink::ui::FooterAction kActions[] = {{"« Save", ACTION_PICKER_BACK}};
+    screen.footer(kActions, 1);
+  }
 
   freeink::ui::ListProps props;
   int16_t rowHeight = screen.theme().rowHeight;

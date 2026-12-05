@@ -231,6 +231,7 @@ class Ao3FilterPanel {
   freeink::ui::ListNav pickerNav_;
   std::vector<freeink::ui::ListItem> pickerRowItems_;
   static constexpr freeink::ui::ActionId ACTION_PICKER_ROW = 1;
+  static constexpr freeink::ui::ActionId ACTION_PICKER_BACK = 2;
 
   void buildAllowedHashes(const std::string& scanPath, int maxDepth);
   void buildFandomList(std::vector<std::string>& out) const;
@@ -242,6 +243,7 @@ class Ao3FilterPanel {
   void syncRatingStatusItems();
   void buildPickerScreen(UiAppHost::UiScreen& screen);
   void confirmPickerSelection(int selectedIndex);
+  void closePicker();
   static void pickerScreenTrampoline(UiAppHost::UiScreen& screen, void* user);
   static void onPickerRowActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
 };
