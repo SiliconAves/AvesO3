@@ -145,3 +145,10 @@ Black with Checkmark: Finished reading<br>
 NAVIGATION: Press the **BACK BUTTON** to show more menu options.
 <br clear="left"/>
 
+# Forgotten PIN Lock Recovery
+If you forget your PIN, follow these steps:
++ Turn off your device, **remove the SD card** and access it through your pc
++ **Enable hidden files** in File Explorer: go to View > Show > Hidden items
++ Find **/.crosspoint/settings.json** and open it in a text editor
++ Delete `"parentalPin_obf"` and `"pinLockEnabled"` entries from the settings.json file
++ Reinsert the SD card and power on your device.
