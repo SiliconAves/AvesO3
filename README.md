@@ -26,6 +26,7 @@
 - [x] **Series continous reading**: find books in the same AO3 series when at End of Book
 - [x] Ability to decorate **blank fic covers** with **customisable fandom logos**, automatically applied per-fandom
 - [x] **Auto index ao3 stories** in chunks
+- [x] **Lock your device with a PIN Lock** to prevent casual snoopers from accessing your fics (note: seeing your files by taking out the SD card is still possible)
 - [x] **Track the status** of each fic directly from the File Browser (introduces 5 statuses, with a corresponding icon: Unread, Reading, Waiting for Chapter, New Chapter Available, Finished)
 - [x] **Pin your longfics** to the homescreen, so they aren't pushed off by your oneshots
 - [x] **Improved menu navigation**: hold left/right to skip multiple lines in File Browser, Reader Menu and Homescreen
