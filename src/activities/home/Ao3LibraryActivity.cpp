@@ -1176,8 +1176,8 @@ void Ao3LibraryActivity::rebuildViewEntries() {
   }
 
   const FilterHashes filterHashes = filterPanel.prepareForRebuild();
-  const SearchFilter search =
-      SearchFilter::from(filterPanel.activeQuery(), filterPanel.activeSearchScope());
+  std::vector<SearchFilter> searchFilters;
+  filterPanel.buildSearchFilters(searchFilters);
   viewEntries.reserve(recordCount);
 
   bool hideFinished = false;
@@ -1201,7 +1201,8 @@ void Ao3LibraryActivity::rebuildViewEntries() {
     // Skip finished (never in bookmarks)
     if (hideFinished && mode_ == Ao3LibraryMode::REGULAR && (rec.flags & 0x02)) continue;
     ViewEntry v = buildViewEntry(rec);
-    if (filterPanel.passesFilter(v, filterHashes) && (!search.active() || search.matches(rec))) {
+    if (filterPanel.passesFilter(v, filterHashes) &&
+        matchesSearchFilters(searchFilters, rec)) {
       viewEntries.push_back(v);
     }
     yield();

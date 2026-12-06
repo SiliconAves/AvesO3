@@ -7,6 +7,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "Ao3ViewEntry.h"
 
@@ -70,3 +71,44 @@ struct SearchFilter {
     return library::matchesQuery(std::string_view(hay, n), needle);
   }
 };
+
+// OR within Author / Title / Series / All buckets; AND across buckets (and any future Tag filters).
+inline bool matchesSearchFilters(const std::vector<SearchFilter>& filters,
+                                 const CompactIndexRecord& r) {
+  bool hasAll = false, matchedAll = false;
+  bool hasTitle = false, matchedTitle = false;
+  bool hasAuthor = false, matchedAuthor = false;
+  bool hasSeries = false, matchedSeries = false;
+
+  for (const auto& sf : filters) {
+    if (!sf.active()) continue;
+    switch (sf.fields) {
+      case SEARCH_ALL:
+        hasAll = true;
+        if (!matchedAll && sf.matches(r)) matchedAll = true;
+        break;
+      case SEARCH_TITLE:
+        hasTitle = true;
+        if (!matchedTitle && sf.matches(r)) matchedTitle = true;
+        break;
+      case SEARCH_AUTHOR:
+        hasAuthor = true;
+        if (!matchedAuthor && sf.matches(r)) matchedAuthor = true;
+        break;
+      case SEARCH_SERIES:
+        hasSeries = true;
+        if (!matchedSeries && sf.matches(r)) matchedSeries = true;
+        break;
+      default:
+        // Future multi-value scopes (e.g. tags) require every filter to match (AND)
+        if (!sf.matches(r)) return false;
+        break;
+    }
+  }
+
+  if (hasAll && !matchedAll) return false;
+  if (hasTitle && !matchedTitle) return false;
+  if (hasAuthor && !matchedAuthor) return false;
+  if (hasSeries && !matchedSeries) return false;
+  return true;
+}

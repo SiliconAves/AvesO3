@@ -5,6 +5,8 @@
 
 #include "../Activity.h"
 #include "../../Ao3Paths.h"
+#include "../../Ao3SavedSearchStore.h"
+#include "../../Ao3Search.h"
 #include "../../Ao3SortFilterState.h"
 #include "../../Ao3ViewEntry.h"
 #include "../../components/UiAppHost.h"
@@ -76,7 +78,13 @@ class Ao3FilterPanel {
   int pendingSearchScope() const { return chipIndex_; }
   const char* activeQuery() const { return activeState_.query; }
   uint8_t activeSearchScope() const { return activeState_.searchIn; }
-  bool hasActiveSearch() const { return activeState_.query[0] != '\0'; }
+  bool hasActiveSearch() const { return activeState_.query[0] != '\0' || !activeSavedSearches_.empty(); }
+  bool hasPendingSearch() const { return pendingState_.query[0] != '\0' || !pendingSavedSearches_.empty(); }
+  const std::vector<SavedSearchEntry>& pendingSavedSearches() const { return pendingSavedSearches_; }
+  const std::vector<SavedSearchEntry>& activeSavedSearches() const { return activeSavedSearches_; }
+  bool isMultiSearchActive() const { return activeSavedSearches_.size() > 1; }
+  bool isMultiSearchPending() const { return pendingSavedSearches_.size() > 1; }
+  void buildSearchFilters(std::vector<SearchFilter>& out) const;
   void applySearchInput(const std::string& text, int scope);
   void focusBar();
 
@@ -224,6 +232,8 @@ class Ao3FilterPanel {
   uint8_t chipIndex_ = 0;
   bool skipNextConfirmRelease_ = false;
   bool isSearchSaved_ = false;
+  std::vector<SavedSearchEntry> pendingSavedSearches_;
+  std::vector<SavedSearchEntry> activeSavedSearches_;
 
   // Pickers support
   std::vector<std::string> pickerItems_;
@@ -242,6 +252,7 @@ class Ao3FilterPanel {
   void launchRatingStatusPicker();
   void syncRatingStatusItems();
   void launchSavedSearchPicker();
+  void syncSavedSearchItems();
   void buildPickerScreen(UiAppHost::UiScreen& screen);
   void confirmPickerSelection(int selectedIndex);
   void closePicker();
