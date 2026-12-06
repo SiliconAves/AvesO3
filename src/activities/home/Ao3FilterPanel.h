@@ -21,6 +21,7 @@ struct FilterHashes {
   bool relationshipNoneOnly;
   uint8_t explicitFilter;
   uint8_t statusMask;
+  bool showFinished;
 };
 
 inline FilterHashes computeFilterHashes(const SortFilterState& state) {
@@ -32,6 +33,7 @@ inline FilterHashes computeFilterHashes(const SortFilterState& state) {
   h.relationshipNoneOnly = state.relationshipNoneOnly;
   h.explicitFilter = state.explicitFilter;
   h.statusMask = (state.statusMask & 0x07) ? (state.statusMask & 0x07) : 0x07;
+  h.showFinished = state.showFinished;
   return h;
 }
 
@@ -92,7 +94,8 @@ class Ao3FilterPanel {
   const char* activeFandom() const { return activeState_.fandom; }
   bool hasActiveFilter() const { return activeState_.fandom[0] != '\0'; }
   bool hasActiveRatingStatusFilter() const {
-    return activeState_.explicitFilter != 0 || (activeState_.statusMask & 0x07) != 0x07;
+    return activeState_.explicitFilter != 0 || (activeState_.statusMask & 0x07) != 0x07 ||
+           !activeState_.showFinished;
   }
 
   // Filtering & sorting helpers for Ao3LibraryActivity::viewEntries

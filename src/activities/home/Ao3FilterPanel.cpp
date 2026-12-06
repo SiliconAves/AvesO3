@@ -128,6 +128,7 @@ void Ao3FilterPanel::resetFilter() {
   activeState_.searchIn = 0;
   activeState_.explicitFilter = 0;
   activeState_.statusMask = 0x07;
+  activeState_.showFinished = true;
   activeSavedSearches_.clear();
   pendingSavedSearches_.clear();
   folderTreeFandom_.clear();
@@ -159,6 +160,7 @@ void Ao3FilterPanel::loadState() {
   activeState_.searchIn = 0;
   activeState_.explicitFilter = 0;
   activeState_.statusMask = 0x07;
+  activeState_.showFinished = true;
   // Bookmarks default to newest-bookmarked first; the regular library stays alphabetical.
   const bool bookmarks = (mode_ == Ao3LibraryMode::BOOKMARKS);
   activeState_.sortMode = bookmarks ? SortMode::DATE_ADDED : SortMode::ALPHABETIC;
@@ -180,6 +182,7 @@ void Ao3FilterPanel::loadState() {
   if (activeState_.explicitFilter > 2) activeState_.explicitFilter = 0;
   const uint8_t savedStatus = doc["statusMask"] | 0x07;
   activeState_.statusMask = (savedStatus & 0x07) ? (savedStatus & 0x07) : 0x07;
+  activeState_.showFinished = doc["showFinished"] | true;
   activeState_.sortMode = static_cast<SortMode>(doc["sortMode"] | 0);
   activeState_.ascending = doc["ascending"] | true;
 
@@ -217,6 +220,7 @@ void Ao3FilterPanel::saveState() const {
   doc["relationshipNoneOnly"] = activeState_.relationshipNoneOnly;
   doc["explicitFilter"] = activeState_.explicitFilter;
   doc["statusMask"] = activeState_.statusMask;
+  doc["showFinished"] = activeState_.showFinished;
   doc["sortMode"] = static_cast<uint8_t>(activeState_.sortMode);
   doc["ascending"] = activeState_.ascending;
   doc["filterMode"] = static_cast<uint8_t>(filterMode_);
@@ -345,6 +349,10 @@ bool Ao3FilterPanel::passesFilter(const ViewEntry& v, const FilterHashes& h) con
                                  ? 0x04
                                  : ((v.flags & AO3_FLAG_COMPLETED) ? 0x01 : 0x02);
     if (!(h.statusMask & entryBit)) return false;
+  }
+
+  if (!h.showFinished && (v.flags & 0x02)) {
+    return false;
   }
 
   return true;
@@ -681,7 +689,8 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
         const uint8_t prevStatus = (previous.statusMask & 0x07) ? (previous.statusMask & 0x07) : 0x07;
         const bool ratingStatusChanged =
             previous.explicitFilter != activeState_.explicitFilter ||
-            prevStatus != activeState_.statusMask;
+            prevStatus != activeState_.statusMask ||
+            previous.showFinished != activeState_.showFinished;
 
         const bool fandomChanged =
             strcmp(previous.fandom, activeState_.fandom) != 0 ||
@@ -1063,6 +1072,10 @@ void Ao3FilterPanel::renderOverlay() {
     if (statusBits & 0x02) appendPart("WIPs");
     if (statusBits & 0x04) appendPart("One-Shots");
   }
+  if (!pendingState_.showFinished) {
+    if (!rsVal.empty()) rsVal += ", ";
+    rsVal += "Hide Finished";
+  }
   std::string rsDisplay = getTruncatedValue(rsVal.c_str());
   drawOverlayRow(kRowRatingStatus, "Rating & Status", rsDisplay.c_str());
 
@@ -1356,32 +1369,35 @@ void Ao3FilterPanel::launchPicker(State newState, int targetSelectedIndex) {
 }
 
 void Ao3FilterPanel::syncRatingStatusItems() {
-  if (pickerRowItems_.size() != 5) return;
+  if (pickerRowItems_.size() != 6) return;
   pickerRowItems_[0].toggleChecked = (pendingState_.explicitFilter == 1);
   pickerRowItems_[1].toggleChecked = (pendingState_.explicitFilter == 2);
   pickerRowItems_[2].toggleChecked = (pendingState_.statusMask & 0x01) != 0;
   pickerRowItems_[3].toggleChecked = (pendingState_.statusMask & 0x02) != 0;
   pickerRowItems_[4].toggleChecked = (pendingState_.statusMask & 0x04) != 0;
+  pickerRowItems_[5].toggleChecked = pendingState_.showFinished;
 }
 
 void Ao3FilterPanel::launchRatingStatusPicker() {
-  static constexpr const char* kLabels[5] = {
+  static constexpr const char* kLabels[6] = {
       "Explicit Only",
       "Exclude Explicit",
       "Completed",
       "WIPs",
       "One-Shots",
+      "Show Finished Reading",
   };
-  pickerItems_.assign(kLabels, kLabels + 5);
+  pickerItems_.assign(kLabels, kLabels + 6);
   pickerRowItems_.clear();
-  pickerRowItems_.resize(5);
-  for (int i = 0; i < 5; ++i) {
+  pickerRowItems_.resize(6);
+  for (int i = 0; i < 6; ++i) {
     pickerRowItems_[i].label = kLabels[i];
     pickerRowItems_[i].actionValue = static_cast<int16_t>(i);
     pickerRowItems_[i].toggle = true;
   }
   pickerRowItems_[0].sectionHeading = "Rating";
   pickerRowItems_[2].sectionHeading = "Status";
+  pickerRowItems_[5].sectionHeading = "Reading Status";
   syncRatingStatusItems();
 
   pickerNav_.reset();
@@ -1476,8 +1492,10 @@ void Ao3FilterPanel::confirmPickerSelection(int selectedIndex) {
       pendingState_.statusMask ^= 0x02;
     } else if (selectedIndex == 4) {
       pendingState_.statusMask ^= 0x04;
+    } else if (selectedIndex == 5) {
+      pendingState_.showFinished = !pendingState_.showFinished;
     }
-    if (selectedIndex >= 0 && selectedIndex < 5) {
+    if (selectedIndex >= 0 && selectedIndex < 6) {
       pickerNav_.selected = selectedIndex;
     }
     syncRatingStatusItems();
