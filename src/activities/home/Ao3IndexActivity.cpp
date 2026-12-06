@@ -284,6 +284,10 @@ void Ao3IndexActivity::buildIndexedHashes() {
 }
 
 bool Ao3IndexActivity::isExcluded(const std::string& path) const {
+  if (libraryMode_ != Ao3LibraryMode::BOOKMARKS &&
+      (strcasecmp(path.c_str(), "/read") == 0 || strncasecmp(path.c_str(), "/read/", 6) == 0)) {
+    return true;
+  }
   for (const auto& excl : excludedFolders) {
     if (path == excl) return true;
   }
