@@ -241,6 +241,7 @@ class Ao3FilterPanel {
   void launchPicker(State newState, int targetSelectedIndex);
   void launchRatingStatusPicker();
   void syncRatingStatusItems();
+  void launchSavedSearchPicker();
   void buildPickerScreen(UiAppHost::UiScreen& screen);
   void confirmPickerSelection(int selectedIndex);
   void closePicker();

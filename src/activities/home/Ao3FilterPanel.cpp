@@ -591,20 +591,7 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
       } else if (overlayRowIndex_ == kRowRatingStatus) {
         launchRatingStatusPicker();
       } else if (overlayRowIndex_ == kRowSavedSearches) {
-        const auto& saved = Ao3SavedSearchStore::entries();
-        if (!saved.empty()) {
-          pickerItems_.clear();
-          pickerItems_.reserve(saved.size());
-          int targetIdx = 0;
-          for (size_t i = 0; i < saved.size(); ++i) {
-            pickerItems_.push_back(Ao3SavedSearchStore::formatLabel(saved[i]));
-            if (saved[i].scope == (pendingState_.searchIn % kChipCount) &&
-                strcasecmp(saved[i].query, pendingState_.query) == 0) {
-              targetIdx = static_cast<int>(i);
-            }
-          }
-          launchPicker(State::SAVED_SEARCH_PICKER, targetIdx);
-        }
+        launchSavedSearchPicker();
       } else if (overlayRowIndex_ == kRowSortBy) {
         // Sort by cycle: Title -> Author -> Word Count -> Date Added -> Series -> Title
         switch (pendingState_.sortMode) {
@@ -1295,6 +1282,48 @@ void Ao3FilterPanel::launchRatingStatusPicker() {
   uiHost_.app.setScreen(&Ao3FilterPanel::pickerScreenTrampoline, this);
 
   state_ = State::RATING_STATUS_PICKER;
+}
+
+void Ao3FilterPanel::launchSavedSearchPicker() {
+  const auto& saved = Ao3SavedSearchStore::entries();
+  if (saved.empty()) return;
+
+  pickerItems_.clear();
+  pickerItems_.reserve(saved.size());
+  pickerRowItems_.clear();
+  pickerRowItems_.resize(saved.size());
+
+  int targetIdx = 0;
+  for (size_t i = 0; i < saved.size(); ++i) {
+    pickerItems_.push_back(saved[i].query);
+    pickerRowItems_[i].label = pickerItems_[i].c_str();
+    pickerRowItems_[i].actionValue = static_cast<int16_t>(i);
+
+    if (i == 0 || saved[i].scope != saved[i - 1].scope) {
+      switch (saved[i].scope) {
+        case 2: pickerRowItems_[i].sectionHeading = "Author"; break;
+        case 3: pickerRowItems_[i].sectionHeading = "Series"; break;
+        case 1: pickerRowItems_[i].sectionHeading = "Title"; break;
+        case 0: pickerRowItems_[i].sectionHeading = "All"; break;
+        default: pickerRowItems_[i].sectionHeading = nullptr; break;
+      }
+    }
+
+    if (saved[i].scope == (pendingState_.searchIn % kChipCount) &&
+        strcasecmp(saved[i].query, pendingState_.query) == 0) {
+      targetIdx = static_cast<int>(i);
+    }
+  }
+
+  pickerNav_.reset();
+  pickerNav_.selected = targetIdx;
+  pickerNav_.follow(pickerItems_.size());
+
+  uiHost_.resetUi();
+  uiHost_.app.on(ACTION_PICKER_ROW, &Ao3FilterPanel::onPickerRowActionTrampoline, this);
+  uiHost_.app.setScreen(&Ao3FilterPanel::pickerScreenTrampoline, this);
+
+  state_ = State::SAVED_SEARCH_PICKER;
 }
 
 void Ao3FilterPanel::confirmPickerSelection(int selectedIndex) {
