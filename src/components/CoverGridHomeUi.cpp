@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstddef>
 #include <memory>
 #include <utility>
 
@@ -99,8 +100,8 @@ void CoverGridHomeUi::refreshCoverPaths() {
     HalFile f;
     if (Storage.openFileForRead("HOME", infoPath, f)) {
       auto ao3meta = std::unique_ptr<Ao3LibraryMetadata>(new Ao3LibraryMetadata());
-      if (ao3meta && f.read(reinterpret_cast<uint8_t*>(ao3meta.get()), sizeof(Ao3LibraryMetadata)) ==
-                         sizeof(Ao3LibraryMetadata) &&
+      if (ao3meta && f.read(reinterpret_cast<uint8_t*>(ao3meta.get()), sizeof(Ao3LibraryMetadata)) >=
+                         static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters)) &&
           ao3meta->isValid() && ao3meta->fandom[0]) {
         meta.fandom = ao3meta->fandom;
       }

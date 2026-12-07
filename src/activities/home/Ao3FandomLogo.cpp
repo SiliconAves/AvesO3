@@ -3,6 +3,7 @@
 #include <GfxRenderer.h>
 #include <HalStorage.h>
 #include <algorithm>
+#include <cstddef>
 #include <memory>
 #include "Ao3FandomCoverStore.h"
 #include "Ao3LibraryMetadata.h"
@@ -55,7 +56,8 @@ bool drawFandomLogoForBook(const GfxRenderer& renderer, const std::string& epubP
     HalFile f;
     if (!Storage.openFileForRead("LOGO", info, f)) return false;
     auto meta = std::unique_ptr<Ao3LibraryMetadata>(new Ao3LibraryMetadata());   // heap, freed at scope end
-    if (f.read((uint8_t*)meta.get(), sizeof(Ao3LibraryMetadata)) == sizeof(Ao3LibraryMetadata) &&
+    if (f.read((uint8_t*)meta.get(), sizeof(Ao3LibraryMetadata)) >=
+            static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters)) &&
         meta->isValid() && meta->fandom[0]) fandom = meta->fandom;
     f.close();
   }

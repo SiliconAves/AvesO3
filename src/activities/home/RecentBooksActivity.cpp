@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <cstddef>
 
 #include "Ao3NewChaptersStore.h"
 #include "Ao3WipsStore.h"
@@ -183,7 +184,9 @@ void RecentBooksActivity::loop() {
         HalFile f;
         if (Storage.openFileForRead("MFL", infoPath, f)) {
           Ao3LibraryMetadata meta;
-          if (f.read((uint8_t*)&meta, sizeof(meta)) == sizeof(meta) && meta.isValid()) {
+          if (f.read((uint8_t*)&meta, sizeof(meta)) >=
+                  static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters)) &&
+              meta.isValid()) {
             entry.title  = meta.title;
             entry.author = meta.author;
             MARKED_FOR_LATER_STORE.updateEntryMetadata(entry.path, meta.title, meta.author);

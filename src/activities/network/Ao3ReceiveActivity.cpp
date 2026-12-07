@@ -4,6 +4,7 @@
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <WiFi.h>
+#include <cstddef>
 
 #include "CrossPointState.h"
 #include "MappedInputManager.h"
@@ -192,7 +193,9 @@ void Ao3ReceiveActivity::handleUpdateComplete(const std::string& receivedPath) {
         HalFile f;
         if (Storage.openFileForRead("AO3R", (cachePath + "/ao3_library_info").c_str(), f)) {
             Ao3LibraryMetadata meta;
-            if (f.read((uint8_t*)&meta, sizeof(meta)) == sizeof(meta) && meta.isValid()) {
+            if (f.read((uint8_t*)&meta, sizeof(meta)) >=
+                    static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters)) &&
+                meta.isValid()) {
                 author = meta.author;
             }
             f.close();
@@ -492,7 +495,9 @@ void Ao3ReceiveActivity::renderUpdateRunning() const {
         HalFile f;
         if (Storage.openFileForRead("AO3R", (cachePath + "/ao3_library_info").c_str(), f)) {
             Ao3LibraryMetadata meta;
-            if (f.read((uint8_t*)&meta, sizeof(meta)) == sizeof(meta) && meta.isValid()) {
+            if (f.read((uint8_t*)&meta, sizeof(meta)) >=
+                    static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters)) &&
+                meta.isValid()) {
                 author = meta.author;
             }
             f.close();

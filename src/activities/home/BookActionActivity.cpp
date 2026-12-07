@@ -126,7 +126,8 @@ void BookActionActivity::onEnter() {
     HalFile infoFile;
     if (Storage.openFileForRead("BROWSER", cachePath + "/ao3_library_info", infoFile)) {
       Ao3LibraryMetadata meta;
-      if (infoFile.read((uint8_t*)&meta, sizeof(meta)) == sizeof(meta)) {
+      if (infoFile.read((uint8_t*)&meta, sizeof(meta)) >=
+          static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters))) {
         if (meta.seriesName[0] != '\0') {
           isInSeries = true;
           bookSeriesName = meta.seriesName;

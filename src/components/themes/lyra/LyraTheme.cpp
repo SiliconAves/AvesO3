@@ -7,6 +7,7 @@
 #include <I18n.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -251,7 +252,8 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
         HalFile f2;
         if (Storage.openFileForRead("HOME", infoPath, f2)) {
           auto ao3meta = std::unique_ptr<Ao3LibraryMetadata>(new Ao3LibraryMetadata());
-          if (f2.read((uint8_t*)ao3meta.get(), sizeof(Ao3LibraryMetadata)) == sizeof(Ao3LibraryMetadata) &&
+          if (f2.read((uint8_t*)ao3meta.get(), sizeof(Ao3LibraryMetadata)) >=
+                  static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters)) &&
               ao3meta->isValid()) {
             if (ao3meta->fandom[0]) {
               ao3Fandom = ao3meta->fandom;

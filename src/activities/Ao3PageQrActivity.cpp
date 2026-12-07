@@ -4,6 +4,7 @@
 #include <HalStorage.h>
 #include <I18n.h>
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <vector>
 
@@ -35,7 +36,9 @@ void Ao3PageQrActivity::loadMetadata() {
     HalFile f;
     if (Storage.openFileForRead("QRA", cachePath + "/ao3_library_info", f)) {
         Ao3LibraryMetadata meta;
-        if (f.read((uint8_t*)&meta, sizeof(meta)) == sizeof(meta) && meta.isValid()) {
+        if (f.read((uint8_t*)&meta, sizeof(meta)) >=
+                static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters)) &&
+            meta.isValid()) {
             strncpy(title,  meta.title,  sizeof(title)  - 1);
             strncpy(author, meta.author, sizeof(author) - 1);
             for (int i = 0; i < 4; i++)

@@ -7,6 +7,7 @@
 #include <I18n.h>
 #include <ZipFile.h>
 #include <Epub.h>
+#include <cstddef>
 
 #include "Ao3NewChaptersStore.h"
 #include "Ao3WipsStore.h"
@@ -388,7 +389,8 @@ void AO3SyncActivity::performDownload() {
                 {
                     HalFile f;
                     if (Storage.openFileForRead("AO3L", infoPath, f)) {
-                        hasMeta = (f.read((uint8_t*)meta.get(), sizeof(*meta)) == sizeof(*meta))
+                        hasMeta = (f.read((uint8_t*)meta.get(), sizeof(*meta)) >=
+                                   static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters)))
                                    && meta->isValid();
                         f.close();
                     }

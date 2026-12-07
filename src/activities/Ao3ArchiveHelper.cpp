@@ -55,8 +55,8 @@ bool patchSidecarPath(const std::string& cacheDir, const std::string& newPath) {
     {
         HalFile f;
         if (!Storage.openFileForRead("AO3BKM", infoPath, f)) return false;
-        const bool ok = f.read((uint8_t*)meta.get(), sizeof(Ao3LibraryMetadata)) ==
-                        static_cast<int>(sizeof(Ao3LibraryMetadata));
+        const bool ok = f.read((uint8_t*)meta.get(), sizeof(Ao3LibraryMetadata)) >=
+                        static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters));
         f.close();
         if (!ok || !meta->isValid()) return false;
     }
@@ -290,7 +290,9 @@ std::string restoreFic(const std::string& srcPath) {
             LOG_ERR("AO3ARC", "Failed to open ao3_library_info for: %s", srcPath.c_str());
             return "";
         }
-        if (f.read((uint8_t*)&meta, sizeof(meta)) != sizeof(meta) || !meta.isValid()) {
+        if (f.read((uint8_t*)&meta, sizeof(meta)) <
+                static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters)) ||
+            !meta.isValid()) {
             LOG_ERR("AO3ARC", "Invalid ao3_library_info for: %s", srcPath.c_str());
             return "";
         }
