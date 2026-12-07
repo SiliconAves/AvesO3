@@ -25,6 +25,7 @@ class HtmlScraper : public Print {
   bool inTag = false;
   size_t summaryBytes = 0;
   bool isInProgress = false;
+  bool sawChaptersNoSlash = false;
   std::string scrapedWorkId;
   std::string scrapedDate;
   bool hasUpdatedDate = false;
@@ -248,7 +249,13 @@ class HtmlScraper : public Print {
       meta.wordCount = strtoul(clean, nullptr, 10);
     });
 
-    if (strstr(buffer, "In-Progress")) isInProgress = true;
+    if (strstr(buffer, "In-Progress")) {
+      isInProgress = true;
+      if (sawChaptersNoSlash) {
+        meta.isCompleted = false;
+        meta.totalChapters = 0;
+      }
+    }
 
     findFuzzyField("Chapters:", [this](const char* val) {
       const char* slash = strchr(val, '/');
@@ -266,10 +273,13 @@ class HtmlScraper : public Print {
         }
         unsigned total = 0;
         if (okTotal) total = static_cast<unsigned>(atoi(after));
+        meta.totalChapters = okTotal ? static_cast<uint16_t>(total) : 0;
         meta.isCompleted = okTotal && total > 0 && meta.chapterCount == static_cast<uint16_t>(total);
       } else {
+        sawChaptersNoSlash = true;
         meta.chapterCount = static_cast<uint16_t>(atoi(val));
         meta.isCompleted = !isInProgress;
+        meta.totalChapters = meta.isCompleted ? meta.chapterCount : 0;
       }
     });
 
@@ -704,7 +714,8 @@ bool Ao3Librarian::scrape(const Epub& epub, bool force) {
   if (!force && Storage.exists(infoPath.c_str())) {
     auto existing = std::unique_ptr<Ao3LibraryMetadata>(new Ao3LibraryMetadata());
     if (getLibraryInfo(epub, *existing)) {
-      if (existing->version == 9 && existing->rating != '-' && existing->warning != 0 && existing->summary[0] != 0 && existing->wordCount > 0) {
+      if (existing->isValid() && existing->version >= 10 && existing->rating != '-' 
+                && existing->warning != 0 && existing->summary[0] != 0 && existing->wordCount > 0) {
         // If ao3-info.bin is missing but we already have cached library info,
         // we can still attempt to rebuild ao3-info.bin if we sniff a native preface
         if (!epub.hasAo3Info() && sniffNativeAo3Preface(epub)) {
@@ -805,7 +816,8 @@ bool Ao3Librarian::getLibraryInfo(const Epub& epub, Ao3LibraryMetadata& meta) {
   const std::string infoPath = epub.getCachePath() + "/ao3_library_info";
   HalFile f;
   if (Storage.openFileForRead("AO3L", infoPath, f)) {
-    if (f.read((uint8_t*)&meta, sizeof(meta)) == sizeof(meta)) {
+    if (f.read((uint8_t*)&meta, sizeof(meta)) >=
+        static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters))) {
       f.close();
       return meta.isValid();
     }
@@ -915,8 +927,9 @@ void Ao3Librarian::scanGlobalLibrary(std::vector<Ao3LibraryMetadata>& out) {
         HalFile f;
         if (Storage.openFileForRead("AO3L", infoPath, f)) {
           Ao3LibraryMetadata meta;
-          if (f.read((uint8_t*)&meta, sizeof(meta)) == sizeof(meta)) {
-            if (meta.isValid() && meta.version == 9) {
+          if (f.read((uint8_t*)&meta, sizeof(meta)) >=
+              static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters))) {
+            if (meta.isValid()) {
               out.push_back(meta);
             }
           }

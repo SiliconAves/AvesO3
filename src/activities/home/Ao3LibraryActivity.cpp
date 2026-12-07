@@ -978,12 +978,21 @@ void Ao3LibraryActivity::renderEntry(RenderLock& lock, int y, const ViewEntry& v
     }
     blockY += 10;
 
+    char chapBuf[16];
+    const uint16_t tot =
+        meta.totalChapters ? meta.totalChapters : (meta.isCompleted ? meta.chapterCount : 0);
+    if (tot > 0) {
+      snprintf(chapBuf, sizeof(chapBuf), "%u/%u", meta.chapterCount, tot);
+    } else {
+      snprintf(chapBuf, sizeof(chapBuf), "%u/?", meta.chapterCount);
+    }
+
     char metaBuf[128];
     if (meta.updatedDate[0] != '\0') {
-      sprintf(metaBuf, "Chapters: %d   Words: %lu   Updated: %s", meta.chapterCount,
+      sprintf(metaBuf, "Chapters: %s   Words: %lu   Updated: %s", chapBuf,
               (unsigned long)meta.wordCount, meta.updatedDate);
     } else {
-      sprintf(metaBuf, "Chapters: %d   Words: %lu", meta.chapterCount,
+      sprintf(metaBuf, "Chapters: %s   Words: %lu", chapBuf,
               (unsigned long)meta.wordCount);
     }
     renderer.drawText(SMALL_FONT_ID, margin, blockY, metaBuf);

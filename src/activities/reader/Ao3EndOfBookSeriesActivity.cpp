@@ -2,15 +2,18 @@
 
 #include <HalStorage.h>
 #include <I18n.h>
-#include <cstring>
 #include <algorithm>
+#include <cstdio>
+#include <cstring>
 #include <functional>
 #include <new>
 
 #include "../../Ao3Librarian.h"
-#include "../../fontIds.h"
 #include "../../MappedInputManager.h"
+#include "../../components/HeaderBackTapTarget.h"
 #include "../../components/UITheme.h"
+#include "../../components/icons/headerIcons.h"
+#include "../../fontIds.h"
 #include "ReaderUtils.h"
 
 // ---------------------------------------------------------------------------
@@ -137,6 +140,7 @@ void Ao3EndOfBookSeriesActivity::loadPageCache(int page) {
 }
 
 void Ao3EndOfBookSeriesActivity::goBack() {
+  HeaderBackTapTarget::clear();
   if (returnMode_ == SeriesReturn::PopToCaller) {
     finish();
   } else {
@@ -158,6 +162,7 @@ void Ao3EndOfBookSeriesActivity::loop() {
   // Long press Back → go home
   if (mappedInput.isPressed(MappedInputManager::Button::Back) &&
       mappedInput.getHeldTime() >= ReaderUtils::GO_HOME_MS) {
+    HeaderBackTapTarget::clear();
     onGoHome();
     return;
   }
@@ -216,6 +221,7 @@ void Ao3EndOfBookSeriesActivity::loop() {
       const int slot = static_cast<int>(selectorIndex) % 3;
       const std::string epubPath(pageCache[slot].filepath);
       if (!epubPath.empty()) {
+        HeaderBackTapTarget::clear();
         activityManager.goToReader(epubPath);
         return;
       }
@@ -271,10 +277,44 @@ void Ao3EndOfBookSeriesActivity::render(RenderLock&& lock) {
 
   const auto& metrics = UITheme::getInstance().getMetrics();
 
+  int titleX = 15;
+  if (mappedInput.hasTouch()) {
+    const int size = 32;
+    const int rowBytes = (size + 7) / 8;
+    for (int row = 0; row < size; row++) {
+      for (int col = 0; col < size; col++) {
+        const uint8_t byte = icon_header_back_32.bits[row * rowBytes + (col >> 3)];
+        if (((byte >> (7 - (col & 7))) & 1) == 0) {
+          renderer.drawPixel(8 + col, 8 + row, true);
+        }
+      }
+    }
+    HeaderBackTapTarget::set(0, 0, 48, 48);
+    titleX = 48;
+  } else {
+    HeaderBackTapTarget::clear();
+  }
+
+  // Draw page counter first (when > 1 page) so we know the exact space left for the title
+  int rightLimit = renderer.getScreenWidth() - 15;
+  if (static_cast<int>(viewEntries.size()) > 3) {
+    const int startIdx = (selectorIndex / 3) * 3;
+    char pageBuf[32];
+    sprintf(pageBuf, "%d / %d",
+            (startIdx / 3) + 1,
+            (static_cast<int>(viewEntries.size()) + 2) / 3);
+    // Anchor symmetrically to the right with a 15px margin
+    const int counterX =
+        renderer.getScreenWidth() - 15 - renderer.getTextWidth(SMALL_FONT_ID, pageBuf);
+    renderer.drawText(SMALL_FONT_ID, counterX, 15, pageBuf);
+    rightLimit = counterX - 10;
+  }
+
   // Header: series name, truncated if needed
+  const int maxTitleWidth = std::max(0, rightLimit - titleX);
   const std::string headerText = renderer.truncatedText(
-      UI_12_FONT_ID, seriesName_.c_str(), renderer.getScreenWidth() - 30, EpdFontFamily::BOLD);
-  renderer.drawText(UI_12_FONT_ID, 15, 12, headerText.c_str(), true, EpdFontFamily::BOLD);
+      UI_12_FONT_ID, seriesName_.c_str(), maxTitleWidth, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, titleX, 12, headerText.c_str(), true, EpdFontFamily::BOLD);
   renderer.drawLine(0, 48, renderer.getScreenWidth(), 48);
 
   if (viewEntries.empty()) {
@@ -306,18 +346,6 @@ void Ao3EndOfBookSeriesActivity::render(RenderLock&& lock) {
       if (i < endIdx - 1) {
         renderer.drawLine(15, y - topPad, renderer.getScreenWidth() - 15, y - topPad);
       }
-    }
-
-    // Page counter
-    if (static_cast<int>(viewEntries.size()) > 3) {
-      char pageBuf[32];
-      sprintf(pageBuf, "%d / %d",
-              (startIdx / 3) + 1,
-              (static_cast<int>(viewEntries.size()) + 2) / 3);
-      // Anchor symmetrically to the right with a 15px margin
-      const int counterX =
-          renderer.getScreenWidth() - 15 - renderer.getTextWidth(SMALL_FONT_ID, pageBuf);
-      renderer.drawText(SMALL_FONT_ID, counterX, 15, pageBuf);
     }
   }
 
@@ -411,13 +439,22 @@ void Ao3EndOfBookSeriesActivity::renderEntry(RenderLock& lock, int y, const View
     }
     blockY += 10;
 
+    char chapBuf[16];
+    const uint16_t tot =
+        meta.totalChapters ? meta.totalChapters : (meta.isCompleted ? meta.chapterCount : 0);
+    if (tot > 0) {
+      snprintf(chapBuf, sizeof(chapBuf), "%u/%u", meta.chapterCount, tot);
+    } else {
+      snprintf(chapBuf, sizeof(chapBuf), "%u/?", meta.chapterCount);
+    }
+
     char metaBuf[128];
     if (meta.updatedDate[0] != '\0') {
-      sprintf(metaBuf, "Chapters: %d   Words: %lu   Updated: %s",
-              meta.chapterCount, (unsigned long)meta.wordCount, meta.updatedDate);
+      sprintf(metaBuf, "Chapters: %s   Words: %lu   Updated: %s", chapBuf,
+              (unsigned long)meta.wordCount, meta.updatedDate);
     } else {
-      sprintf(metaBuf, "Chapters: %d   Words: %lu",
-              meta.chapterCount, (unsigned long)meta.wordCount);
+      sprintf(metaBuf, "Chapters: %s   Words: %lu", chapBuf,
+              (unsigned long)meta.wordCount);
     }
     renderer.drawText(SMALL_FONT_ID, margin, blockY, metaBuf);
   }
