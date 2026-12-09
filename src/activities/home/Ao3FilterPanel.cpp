@@ -481,7 +481,7 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
         chipIndex_ = static_cast<uint8_t>((chipIndex_ + 1) % kChipCount);
       } else if (overlayRowIndex_ == kRowSearch && barFocus_ != BarFocus::None) {
         if (isMultiSearchPending()) {
-          barFocus_ = BarFocus::Clear;
+          barFocus_ = (barFocus_ == BarFocus::Query) ? BarFocus::Clear : BarFocus::Query;
         } else {
           if (barFocus_ == BarFocus::Query) barFocus_ = BarFocus::Save;
           else if (barFocus_ == BarFocus::Save) barFocus_ = BarFocus::Clear;
@@ -501,7 +501,7 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
         chipIndex_ = static_cast<uint8_t>((chipIndex_ + kChipCount - 1) % kChipCount);
       } else if (overlayRowIndex_ == kRowSearch && barFocus_ != BarFocus::None) {
         if (isMultiSearchPending()) {
-          barFocus_ = BarFocus::Clear;
+          barFocus_ = (barFocus_ == BarFocus::Query) ? BarFocus::Clear : BarFocus::Query;
         } else {
           if (barFocus_ == BarFocus::Query) barFocus_ = BarFocus::Clear;
           else if (barFocus_ == BarFocus::Clear) barFocus_ = BarFocus::Save;
@@ -671,8 +671,14 @@ void Ao3FilterPanel::onOverlayActionTrampoline(const freeink::ui::ActionEvent& e
       self->onSave();
       self->hostActivity_.requestUpdate(true);
     } else if (zone == BarFocus::Query) {
-      self->chipIndex_ = self->pendingState_.searchIn % kChipCount;
-      self->pendingTouchOutcome_ = LoopOutcome::OPEN_KEYBOARD;
+      if (self->isMultiSearchPending()) {
+        self->barFocus_ = BarFocus::None;
+        self->launchSavedSearchPicker();
+        self->hostActivity_.requestUpdate(true);
+      } else {
+        self->chipIndex_ = self->pendingState_.searchIn % kChipCount;
+        self->pendingTouchOutcome_ = LoopOutcome::OPEN_KEYBOARD;
+      }
     }
     return;
   }
@@ -702,7 +708,10 @@ void Ao3FilterPanel::onOverlayActionTrampoline(const freeink::ui::ActionEvent& e
 Ao3FilterPanel::LoopOutcome Ao3FilterPanel::activateOverlayRow(int row) {
   if (row == kRowSearch) {
     if (isMultiSearchPending()) {
-      if (barFocus_ == BarFocus::Clear) {
+      if (barFocus_ == BarFocus::Query) {
+        barFocus_ = BarFocus::None;
+        launchSavedSearchPicker();
+      } else if (barFocus_ == BarFocus::Clear) {
         onClear();
       } else {
         onBar();
@@ -1017,7 +1026,7 @@ void Ao3FilterPanel::buildOverlayScreen(UiAppHost::UiScreen& screen) {
         const int clearBoundary = clearX - 12;
         const int saveBoundary = saveX - 12;
 
-        const bool queryPill = (!multiSearch && searchSelected && barFocus_ == BarFocus::Query);
+        const bool queryPill = (searchSelected && barFocus_ == BarFocus::Query);
         const bool savePill = (!multiSearch && searchSelected && barFocus_ == BarFocus::Save);
         const bool clearPill = (searchSelected && barFocus_ == BarFocus::Clear);
 
@@ -1085,7 +1094,10 @@ void Ao3FilterPanel::buildOverlayScreen(UiAppHost::UiScreen& screen) {
         }
 
         // Contiguous touch hit zones for Query, Save, and Clear
-        if (!multiSearch) {
+        if (multiSearch) {
+          registerHit(makeRect(barX, barY, clearBoundary - barX, barH), ACTION_OVERLAY_BAR_ZONE,
+                      static_cast<int16_t>(BarFocus::Query));
+        } else {
           registerHit(makeRect(barX, barY, saveBoundary - barX, barH), ACTION_OVERLAY_BAR_ZONE,
                       static_cast<int16_t>(BarFocus::Query));
           registerHit(makeRect(saveBoundary, barY, clearBoundary - saveBoundary, barH),
@@ -1496,7 +1508,10 @@ void Ao3FilterPanel::closePicker() {
     }
     overlayRowIndex_ = nextSelectableRow(overlayRowIndex_, +1);
   } else if (state_ == State::SAVED_SEARCH_PICKER) {
-    overlayRowIndex_ = nextSelectableRow(overlayRowIndex_, +1);
+    barFocus_ = BarFocus::None;
+    if (overlayRowIndex_ == kRowSavedSearches) {
+      overlayRowIndex_ = nextSelectableRow(overlayRowIndex_, +1);
+    }
   }
   pickerRowItems_.clear();
   state_ = State::OVERLAY;
