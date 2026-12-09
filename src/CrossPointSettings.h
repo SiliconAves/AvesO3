@@ -253,7 +253,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   };
 
   // Parental PIN lock: when enabled, boot and wake require the 4-digit PIN.
-  // parentalPin is persisted obfuscated ("parentalPin_obf"), never in clear.
+  // parentalPin is persisted encrypted ("parentalPin_enc"), never in clear.
   uint8_t pinLockEnabled = 0;
   char parentalPin[5] = "";
   // Sleep screen mode
