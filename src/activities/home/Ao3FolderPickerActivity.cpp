@@ -230,9 +230,7 @@ void Ao3FolderPickerActivity::buildScreen(UiScreen& uiScreen) {
     items[i].icon = listIconFor(UITheme::getFileIcon(directories[i] + "/"));
     
     if (mode == PickerMode::MULTI) {
-      if (isSelected(getFullPath(i))) {
-        items[i].value = "•";
-      }
+      GUI.setCheckboxRow(items[i], isSelected(getFullPath(i)));
     }
   }
 

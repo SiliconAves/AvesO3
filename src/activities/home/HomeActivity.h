@@ -21,6 +21,7 @@ class HomeActivity final : public Activity {
   bool firstRenderDone = false;
   bool hasOpdsServers = false;
   bool hasAo3Library = false;
+  bool hasPlugins = false;
   int menuPage = 0;
   bool coverRendered = false;      // Track if cover has been rendered once
   bool coverBufferStored = false;  // Track if cover buffer is stored
@@ -65,7 +66,7 @@ class HomeActivity final : public Activity {
     if (idx == i) return HomeMenuItem::SETTINGS_MENU;
     return HomeMenuItem::NONE;
   }
-  void onSelectBook(const std::string& path);
+  void onRecentBookSelected(const std::string& path);
   void onFileBrowserOpen();
   void onRecentsOpen();
   void onLibraryOpen();
@@ -76,6 +77,7 @@ class HomeActivity final : public Activity {
   void onBookmarksOpen();
   void switchGridPage(int page);
   void openHeroPinPopup();
+  void onPluginsOpen();
 
   int getMenuItemCount() const;
   int getPage1ItemCount() const;

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <functional>
 
+#include "ClippingStore.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "MappedInputManager.h"
@@ -98,9 +99,8 @@ void FileBrowserActivity::loadFiles() {
         if (FsHelpers::checkFileExtension(filename, ".bin")) {
           files.emplace_back(filename);
         }
-      } else if (FsHelpers::hasEpubExtension(filename) || FsHelpers::hasXtcExtension(filename) ||
-                 FsHelpers::hasTxtExtension(filename) || FsHelpers::hasMarkdownExtension(filename) ||
-                 FsHelpers::hasBmpExtension(filename) || FsHelpers::hasPngExtension(filename)) {
+      } else if (FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||
+                 FsHelpers::hasImageExtension(filename)) {
         files.emplace_back(filename);
       }
     }
@@ -233,8 +233,7 @@ bool FileBrowserActivity::removeDirFile(const std::string& fullPath) {
 
   if (!file.isDirectory()) {
     file.close();
-    clearBookCache(fullPath);
-    return Storage.remove(fullPath.c_str());
+    return removeBookFile(fullPath);
   }
   file.close();
 
@@ -273,8 +272,10 @@ bool FileBrowserActivity::removeDirFile(const std::string& fullPath) {
       if (isDir) {
         stack.push_back({std::move(entryPath), false});
       } else {
-        clearBookCache(entryPath);
-        if (!Storage.remove(entryPath.c_str())) return false;
+        if (!removeBookFile(entryPath)) {
+          LOG_ERR("FileBrowser", "Failed to remove file: %s", entryPath.c_str());
+          return false;
+        }
       }
     }
   }
@@ -296,6 +297,13 @@ void FileBrowserActivity::onRowLongPress(const int index) {
     activateSelected();
   }
 }
+
+#if FREEINK_CAP_TOUCH
+void FileBrowserActivity::swipeDelete(const int index) {
+  nav.selected = index;
+  deleteSelected();
+}
+#endif
 
 void FileBrowserActivity::activateSelected() {
   if (files.empty()) return;
@@ -394,6 +402,9 @@ void FileBrowserActivity::deleteSelected() {
     }
 
     LOG_DBG("FileBrowser", "Attempting to delete: %s", fullPath.c_str());
+    if (fullPath.back() != '/') {
+      Ao3Librarian::tombstoneRecord(fullPath);
+    }
     if (!removeDirFile(fullPath)) {
       LOG_ERR("FileBrowser", "Failed to delete: %s", fullPath.c_str());
       return;
@@ -413,8 +424,8 @@ void FileBrowserActivity::deleteSelected() {
     requestUpdate(true);
   };
 
-  const std::string heading = tr(STR_DELETE) + std::string("? ");
-  auto confirmation = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, heading, utf8ComposeNfc(entry));
+  auto confirmation = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DELETE_ITEM_CONFIRM),
+                                                              utf8ComposeNfc(entry));
   if (!confirmation) {
     LOG_ERR("FileBrowser", "OOM: delete confirmation");
     return;
@@ -608,6 +619,9 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
     screen.syncListViewport(nav, props, listCount(), 0);
   }
   prewarmRowGlyphs(nav.top);  // top is final here, before list() resolves rows
+#if FREEINK_CAP_TOUCH
+  if (mode == Mode::Books) configureSwipeDelete(screen, props);
+#endif
   screen.list(props);
 }
 

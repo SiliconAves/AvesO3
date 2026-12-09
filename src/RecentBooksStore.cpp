@@ -1,14 +1,9 @@
 #include "RecentBooksStore.h"
 
-#include <Epub.h>
-#include <FsHelpers.h>
 #include <HalStorage.h>
 #include <Logging.h>
-#include <Xtc.h>
-#include <Serialization.h>
 
 #include <algorithm>
-#include <iterator>
 
 void RecentBooksStore::toJson(JsonDocument& doc) const {
   JsonArray arr = doc["books"].to<JsonArray>();
@@ -48,26 +43,28 @@ void RecentBooksStore::addBook(const std::string& path, const std::string& title
   // Drop stale entries first so a new add can't evict a valid book in their stead.
   pruneMissing();
 
-  // Remove existing entry if present
-  auto it =
+    auto it =
       std::find_if(recentBooks.begin(), recentBooks.end(), [&](const RecentBook& book) { return book.path == path; });
-  bool wasPinned = false;
   if (it != recentBooks.end()) {
-    wasPinned = it->pinned;
-    recentBooks.erase(it);
-  }
-
-  // Add to front
-  recentBooks.insert(recentBooks.begin(), {path, title, author, coverBmpPath, wasPinned});
-
-  // Trim to max size, preferring to evict unpinned books
-  if (recentBooks.size() > MAX_RECENT_BOOKS) {
-    auto evictIt = std::find_if(recentBooks.rbegin(), recentBooks.rend(), [](const RecentBook& book) { return !book.pinned; });
-    if (evictIt != recentBooks.rend()) {
-      recentBooks.erase(std::next(evictIt).base());
-    } else {
-      // If all are pinned, just remove the oldest one
-      recentBooks.pop_back();
+    // Move the existing entry to the front instead of copying it. The reader calls this after its first
+    // render, so fresh string buffers would land among reader allocations and outlive them, splitting the
+    // largest free block once the reader exits. The whole struct moves, so `pinned` is preserved.
+    std::rotate(recentBooks.begin(), it, it + 1);
+    RecentBook& book = recentBooks.front();
+    if (book.title != title) book.title = title;
+    if (book.author != author) book.author = author;
+    if (book.coverBmpPath != coverBmpPath) book.coverBmpPath = coverBmpPath;
+  } else {
+    recentBooks.insert(recentBooks.begin(), {path, title, author, coverBmpPath, false});
+    if (recentBooks.size() > MAX_RECENT_BOOKS) {
+      // Fork: prefer evicting the oldest unpinned book; fall back to the oldest overall.
+      auto evictIt = std::find_if(recentBooks.rbegin(), recentBooks.rend(),
+                                  [](const RecentBook& b) { return !b.pinned; });
+      if (evictIt != recentBooks.rend()) {
+        recentBooks.erase(std::next(evictIt).base());
+      } else {
+        recentBooks.pop_back();
+      }
     }
   }
 
@@ -122,123 +119,7 @@ bool RecentBooksStore::pruneMissing() {
   return recentBooks.size() != before;
 }
 
-RecentBook RecentBooksStore::getDataFromBook(std::string path) const {
-  std::string lastBookFileName = "";
-  const size_t lastSlash = path.find_last_of('/');
-  if (lastSlash != std::string::npos) {
-    lastBookFileName = path.substr(lastSlash + 1);
-  }
-
-  LOG_DBG("RBS", "Loading recent book: %s", path.c_str());
-
-  // If epub, try to load the metadata for title/author and cover.
-  // Use buildIfMissing=false to avoid heavy epub loading on boot; getTitle()/getAuthor() may be
-  // blank until the book is opened, and entries with missing title are omitted from recent list.
-  if (FsHelpers::hasEpubExtension(lastBookFileName)) {
-    Epub epub(path, "/.crosspoint");
-    epub.load(false, true);
-    return RecentBook{path, epub.getTitle(), epub.getAuthor(), epub.getThumbBmpPath()};
-  } else if (FsHelpers::hasXtcExtension(lastBookFileName)) {
-    // Handle XTC file
-    Xtc xtc(path, "/.crosspoint");
-    if (xtc.load()) {
-      return RecentBook{path, xtc.getTitle(), xtc.getAuthor(), xtc.getThumbBmpPath()};
-    }
-  } else if (FsHelpers::hasTxtExtension(lastBookFileName) || FsHelpers::hasMarkdownExtension(lastBookFileName)) {
-    return RecentBook{path, lastBookFileName, "", ""};
-  }
-  return RecentBook{path, "", "", ""};
-}
-
-bool RecentBooksStore::loadFromFile() {
-  // Try JSON via PersistableStore base class (calls fromJson)
-  if (PersistableStore<RecentBooksStore>::loadFromFile()) {
-    return true;
-  }
-
-  // Fall back to binary migration
-  if (Storage.exists("/.crosspoint/recent.bin")) {
-    if (loadFromBinaryFile()) {
-      saveToFile();
-      Storage.rename("/.crosspoint/recent.bin", "/.crosspoint/recent.bin.bak");
-      LOG_DBG("RBS", "Migrated recent.bin to recent.json");
-      return true;
-    }
-  }
-
-  return false;
-}
-
-bool RecentBooksStore::loadFromBinaryFile() {
-  HalFile inputFile;
-  if (!Storage.openFileForRead("RBS", "/.crosspoint/recent.bin", inputFile)) {
-    return false;
-  }
-
-  uint8_t version;
-  serialization::readPod(inputFile, version);
-  if (version == 1 || version == 2) {
-    // Old version, just read paths
-    uint8_t count;
-    serialization::readPod(inputFile, count);
-    recentBooks.clear();
-    recentBooks.reserve(count);
-    for (uint8_t i = 0; i < count; i++) {
-      std::string path;
-      serialization::readString(inputFile, path);
-
-      // load book to get missing data
-      RecentBook book = getDataFromBook(path);
-      if (book.title.empty() && book.author.empty() && version == 2) {
-        // Fall back to loading what we can from the store
-        std::string title, author;
-        serialization::readString(inputFile, title);
-        serialization::readString(inputFile, author);
-        recentBooks.push_back({path, title, author, ""});
-      } else {
-        recentBooks.push_back(book);
-      }
-    }
-  } else if (version == 3) {
-    uint8_t count;
-    serialization::readPod(inputFile, count);
-
-    recentBooks.clear();
-    recentBooks.reserve(count);
-    uint8_t omitted = 0;
-
-    for (uint8_t i = 0; i < count; i++) {
-      std::string path, title, author, coverBmpPath;
-      serialization::readString(inputFile, path);
-      serialization::readString(inputFile, title);
-      serialization::readString(inputFile, author);
-      serialization::readString(inputFile, coverBmpPath);
-
-      // Omit books with missing title (e.g. saved before metadata was available)
-      if (title.empty()) {
-        omitted++;
-        continue;
-      }
-
-      recentBooks.push_back({path, title, author, coverBmpPath});
-    }
-
-    if (omitted > 0) {
-      // Explicitly close() file before saveToFile() rewrites the same file
-      inputFile.close();
-      saveToFile();
-      LOG_DBG("RBS", "Omitted %u recent book(s) with missing title", omitted);
-      return true;
-    }
-  } else {
-    LOG_ERR("RBS", "Deserialization failed: Unknown version %u", version);
-    return false;
-  }
-
-  LOG_DBG("RBS", "Recent books loaded from binary file (%d entries)", static_cast<int>(recentBooks.size()));
-  return true;
-}
-
+// Fork: pinning (Home screen + dashboard Recents tab)
 bool RecentBooksStore::isPinned(const std::string& path) const {
   for (const RecentBook& book : recentBooks) {
     if (book.path == path) {

@@ -27,11 +27,8 @@ class RecentBooksStore : public PersistableStore<RecentBooksStore> {
 
   friend class PersistableStore<RecentBooksStore>;
 
-  bool loadFromBinaryFile();
-
  public:
   static const char* getFilePath() { return "/.crosspoint/recent.json"; }
-  bool loadFromFile();
   void toJson(JsonDocument& doc) const;
   bool fromJson(JsonVariantConst doc);
 
@@ -52,8 +49,7 @@ class RecentBooksStore : public PersistableStore<RecentBooksStore> {
   const std::vector<RecentBook>& getBooks() const { return recentBooks; }
   int getCount() const { return static_cast<int>(recentBooks.size()); }
 
-  RecentBook getDataFromBook(std::string path) const;
-
+  // Fork: pinning (Home screen + dashboard Recents tab)
   bool isPinned(const std::string& path) const;
   void setPinned(const std::string& path, bool pinned);
   bool togglePinned(const std::string& path);

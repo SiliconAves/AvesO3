@@ -7,6 +7,8 @@
 #include <cctype>
 
 #include <cctype>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 #include "Epub/BookMetadataCache.h"
@@ -39,6 +41,7 @@ bool isXmlWhitespace(const char c) { return c == ' ' || c == '\t' || c == '\r' |
 // a multi-megabyte title would exhaust the heap. Downstream consumers truncate
 // far below this anyway, so overflow is clamped, not fatal.
 constexpr size_t MAX_METADATA_TEXT = 512;
+constexpr size_t MAX_COLLECTION_CANDIDATES = 8;
 
 void appendMetadataText(std::string& out, const XML_Char* text, const int len, bool& spacePending,
                         bool* separatorPending = nullptr) {
@@ -64,6 +67,48 @@ void appendMetadataText(std::string& out, const XML_Char* text, const int len, b
     spacePending = false;
     out.push_back(c);
   }
+}
+
+std::string lowerAscii(std::string value) {
+  for (char& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return value;
+}
+
+std::string boundedMetadataValue(const XML_Char* value) {
+  if (!value) return {};
+  size_t length = 0;
+  while (length < MAX_METADATA_TEXT && value[length] != '\0') ++length;
+  return std::string(value, length);
+}
+
+bool hasMetadataPrefix(const std::string& value, const char* prefix) {
+  const std::string lower = lowerAscii(value);
+  const std::string wanted = lowerAscii(prefix);
+  return lower.rfind(wanted, 0) == 0 || lower.rfind("urn:" + wanted + ":", 0) == 0;
+}
+
+std::string stripMetadataPrefix(const std::string& value, const char* prefix) {
+  const std::string lower = lowerAscii(value);
+  const std::string wanted = lowerAscii(prefix);
+  size_t offset = 0;
+  const std::string urnPrefix = "urn:" + wanted + ":";
+  if (lower.rfind(urnPrefix, 0) == 0) {
+    offset = urnPrefix.size();
+  } else if (lower.rfind(wanted, 0) == 0) {
+    offset = wanted.size();
+  } else {
+    return value;
+  }
+  while (offset < value.size() && (value[offset] == ':' || value[offset] == ' ' || value[offset] == '	')) ++offset;
+  return value.substr(offset);
+}
+
+std::optional<float> parseFiniteFloat(const std::string& value) {
+  if (value.empty()) return std::nullopt;
+  char* end = nullptr;
+  const float parsed = std::strtof(value.c_str(), &end);
+  if (end == value.c_str() || *end != '\0' || !std::isfinite(parsed)) return std::nullopt;
+  return parsed;
 }
 }  // namespace
 
@@ -136,8 +181,6 @@ size_t ContentOpfParser::write(const uint8_t* buffer, const size_t size) {
 
 void XMLCALL ContentOpfParser::startElement(void* userData, const XML_Char* name, const XML_Char** atts) {
   auto* self = static_cast<ContentOpfParser*>(userData);
-  (void)atts;
-
   if (self->metadataOnly && self->metadataComplete) {
     return;
   }
@@ -179,22 +222,28 @@ void XMLCALL ContentOpfParser::startElement(void* userData, const XML_Char* name
     return;
   }
 
-if (self->state == IN_METADATA && strcmp(name, "dc:identifier") == 0) {
-    self->state = IN_DC_IDENTIFIER;
+if (self->state == IN_METADATA && xmlLocalNameEquals(name, "identifier")) {
+    self->state = IN_BOOK_IDENTIFIER;
+    self->identifierText.clear();
+    self->identifierScheme.clear();
+    self->metadataSpacePending = false;
+    for (int i = 0; atts[i]; i += 2) {
+      if (xmlLocalNameEquals(atts[i], "scheme")) self->identifierScheme = boundedMetadataValue(atts[i + 1]);
+    }
     return;
   }
 
-  if (self->state == IN_METADATA && strcmp(name, "dc:publisher") == 0) {
+  if (self->state == IN_METADATA && xmlLocalNameEquals(name, "publisher")) {
     self->state = IN_DC_PUBLISHER;
     return;
   }
 
-  if (self->state == IN_METADATA && strcmp(name, "dc:subject") == 0) {
+  if (self->state == IN_METADATA && xmlLocalNameEquals(name, "subject")) {
     self->state = IN_DC_SUBJECT;
     return;
   }
 
-  if (self->state == IN_METADATA && strcmp(name, "dc:source") == 0) {
+  if (self->state == IN_METADATA && xmlLocalNameEquals(name, "source")) {
     self->state = IN_DC_SOURCE;
     return;
   }
@@ -237,26 +286,42 @@ if (self->state == IN_METADATA && strcmp(name, "dc:identifier") == 0) {
   }
 
 if (self->state == IN_METADATA && xmlLocalNameEquals(name, "meta")) {
-    const char* nameAttr = nullptr;
-    const char* contentAttr = nullptr;
-    bool isCover = false;
-    std::string coverItemId;
+    std::string metaName;
+    std::string content;
+    self->metaProperty.clear();
+    self->metaRefines.clear();
+    self->metaId.clear();
+    self->metaText.clear();
 
     for (int i = 0; atts[i]; i += 2) {
-      if (strcmp(atts[i], "name") == 0) {
-        nameAttr = atts[i + 1];
-      } else if (strcmp(atts[i], "content") == 0) {
-        contentAttr = atts[i + 1];
+      if (xmlLocalNameEquals(atts[i], "name")) {
+        metaName = boundedMetadataValue(atts[i + 1]);
+      } else if (xmlLocalNameEquals(atts[i], "content")) {
+        content = boundedMetadataValue(atts[i + 1]);
+      } else if (xmlLocalNameEquals(atts[i], "property")) {
+        self->metaProperty = boundedMetadataValue(atts[i + 1]);
+      } else if (xmlLocalNameEquals(atts[i], "refines")) {
+        self->metaRefines = boundedMetadataValue(atts[i + 1]);
+        if (!self->metaRefines.empty() && self->metaRefines[0] == '#') self->metaRefines.erase(0, 1);
+      } else if (xmlLocalNameEquals(atts[i], "id")) {
+        self->metaId = boundedMetadataValue(atts[i + 1]);
       }
     }
 
-    if (nameAttr && contentAttr) {
-      if (strcmp(nameAttr, "cover") == 0) {
-        self->coverItemId = contentAttr;
-      } else if (strcmp(nameAttr, "calibre:timestamp") == 0) {
-        std::string ts = contentAttr;
-        self->ao3UpdateDate = (ts.size() >= 10) ? ts.substr(0, 10) : ts;
-      }
+    const std::string lowerName = lowerAscii(metaName);
+    if (lowerName == "cover") self->coverItemId = content;
+    if (lowerName == "calibre:timestamp") {
+      self->ao3UpdateDate = (content.size() >= 10) ? content.substr(0, 10) : content;
+    }
+    if (lowerName == "calibre:series" && self->calibreSeries.empty()) self->calibreSeries = content;
+    if (lowerName == "calibre:series_index" && !self->calibreSeriesIndex.has_value()) {
+      self->calibreSeriesIndex = parseFiniteFloat(content);
+    }
+
+    const std::string property = lowerAscii(self->metaProperty);
+    if (property == "belongs-to-collection" || property == "collection-type" || property == "group-position") {
+      self->state = IN_META_TEXT;
+      self->metadataSpacePending = false;
     }
     return;
   }
@@ -442,7 +507,12 @@ void XMLCALL ContentOpfParser::characterData(void* userData, const XML_Char* s, 
     return;
   }
 
-  if (self->state == IN_DC_IDENTIFIER || self->state == IN_DC_SOURCE) {
+if (self->state == IN_BOOK_IDENTIFIER) {
+    appendMetadataText(self->identifierText, s, len, self->metadataSpacePending);
+    return;
+  }
+
+  if (self->state == IN_DC_SOURCE) {
     self->identifierBuffer.append(s, len);
     return;
   }
@@ -453,6 +523,11 @@ void XMLCALL ContentOpfParser::characterData(void* userData, const XML_Char* s, 
     if (val.find("Completed") != std::string::npos) {
       self->ao3IsCompleted = true;
     }
+    return;
+  }
+
+  if (self->state == IN_META_TEXT) {
+    appendMetadataText(self->metaText, s, len, self->metadataSpacePending);
     return;
   }
 }
@@ -498,11 +573,50 @@ void XMLCALL ContentOpfParser::endElement(void* userData, const XML_Char* name) 
     return;
   }
 
-if (self->state == IN_DC_IDENTIFIER && strcmp(name, "dc:identifier") == 0) {
-    size_t pos = self->identifierBuffer.find("archiveofourown.org/works/");
+if (self->state == IN_BOOK_IDENTIFIER && xmlLocalNameEquals(name, "identifier")) {
+    const std::string scheme = lowerAscii(self->identifierScheme);
+    if (self->isbn.empty() &&
+        (scheme.find("isbn") != std::string::npos || hasMetadataPrefix(self->identifierText, "isbn"))) {
+      self->isbn = stripMetadataPrefix(self->identifierText, "isbn");
+    }
+    if (self->asin.empty() && (scheme.find("asin") != std::string::npos || scheme == "amazon" ||
+                               hasMetadataPrefix(self->identifierText, "asin"))) {
+      self->asin = stripMetadataPrefix(self->identifierText, "asin");
+    }
+    const size_t pos = self->identifierText.find("archiveofourown.org/works/");
     if (pos != std::string::npos) {
-      std::string rawId = self->identifierBuffer.substr(pos + 26);
-      std::string cleanId = "";
+      const std::string rawId = self->identifierText.substr(pos + 26);
+      std::string cleanId;
+      for (char c : rawId) {
+        if (isdigit(static_cast<unsigned char>(c))) {
+          cleanId += c;
+        } else if (!cleanId.empty()) {
+          break;
+        }
+      }
+      if (!cleanId.empty()) {
+        self->ao3WorkId = cleanId;
+      }
+    }
+    self->state = IN_METADATA;
+    return;
+  }
+
+  if (self->state == IN_DC_PUBLISHER && xmlLocalNameEquals(name, "publisher")) {
+    self->state = IN_METADATA;
+    return;
+  }
+
+  if (self->state == IN_DC_SUBJECT && xmlLocalNameEquals(name, "subject")) {
+    self->state = IN_METADATA;
+    return;
+  }
+
+  if (self->state == IN_DC_SOURCE && xmlLocalNameEquals(name, "source")) {
+    const size_t pos = self->identifierBuffer.find("archiveofourown.org/works/");
+    if (pos != std::string::npos) {
+      const std::string rawId = self->identifierBuffer.substr(pos + 26);
+      std::string cleanId;
       for (char c : rawId) {
         if (isdigit(static_cast<unsigned char>(c))) {
           cleanId += c;
@@ -519,38 +633,60 @@ if (self->state == IN_DC_IDENTIFIER && strcmp(name, "dc:identifier") == 0) {
     return;
   }
 
-  if (self->state == IN_DC_PUBLISHER && strcmp(name, "dc:publisher") == 0) {
-    self->state = IN_METADATA;
-    return;
-  }
-
-  if (self->state == IN_DC_SUBJECT && strcmp(name, "dc:subject") == 0) {
-    self->state = IN_METADATA;
-    return;
-  }
-
-  if (self->state == IN_DC_SOURCE && strcmp(name, "dc:source") == 0) {
-    size_t pos = self->identifierBuffer.find("archiveofourown.org/works/");
-    if (pos != std::string::npos) {
-      std::string rawId = self->identifierBuffer.substr(pos + 26);
-      std::string cleanId = "";
-      for (char c : rawId) {
-        if (isdigit(static_cast<unsigned char>(c))) {
-          cleanId += c;
-        } else if (!cleanId.empty()) {
+  if (self->state == IN_META_TEXT && xmlLocalNameEquals(name, "meta")) {
+    const std::string property = lowerAscii(self->metaProperty);
+    if (property == "belongs-to-collection" && !self->metaId.empty()) {
+      CollectionMetadata* candidate = nullptr;
+      for (auto& collection : self->collectionCandidates) {
+        if (collection.id == self->metaId) {
+          candidate = &collection;
           break;
         }
       }
-      if (!cleanId.empty()) {
-        self->ao3WorkId = cleanId;
+      if (candidate != nullptr) {
+        candidate->title = self->metaText;
+      } else if (self->collectionCandidates.size() < MAX_COLLECTION_CANDIDATES) {
+        self->collectionCandidates.push_back({self->metaId, self->metaText, std::nullopt, false});
+      } else {
+        LOG_DBG("COF", "Ignoring collection metadata beyond %u entries",
+                static_cast<unsigned>(MAX_COLLECTION_CANDIDATES));
+      }
+    } else if (!self->metaRefines.empty() && (property == "collection-type" || property == "group-position")) {
+      CollectionMetadata* candidate = nullptr;
+      for (auto& collection : self->collectionCandidates) {
+        if (collection.id == self->metaRefines) {
+          candidate = &collection;
+          break;
+        }
+      }
+      if (candidate == nullptr && self->collectionCandidates.size() < MAX_COLLECTION_CANDIDATES) {
+        self->collectionCandidates.push_back({self->metaRefines, {}, std::nullopt, false});
+        candidate = &self->collectionCandidates.back();
+      }
+      if (candidate != nullptr) {
+        if (property == "collection-type" && lowerAscii(self->metaText) == "series") {
+          candidate->isSeries = true;
+        } else if (property == "group-position") {
+          candidate->index = parseFiniteFloat(self->metaText);
+        }
       }
     }
-    self->identifierBuffer.clear();
     self->state = IN_METADATA;
     return;
   }
 
   if (self->state == IN_METADATA && xmlLocalNameEquals(name, "metadata")) {
+    if (!self->calibreSeries.empty()) {
+      self->series = self->calibreSeries;
+      self->seriesIndex = self->calibreSeriesIndex;
+    } else {
+      for (const auto& candidate : self->collectionCandidates) {
+        if (!candidate.isSeries || candidate.title.empty()) continue;
+        self->series = candidate.title;
+        self->seriesIndex = candidate.index;
+        break;
+      }
+    }
     self->state = IN_PACKAGE;
     self->metadataComplete = true;
     return;

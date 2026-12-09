@@ -433,7 +433,7 @@ void Ao3LibrarySettingsActivity::buildScreen(UiScreen& uiScreen) {
     if (i == 0) rowValues[i] = formatFolderPill();
     if (i == 1) rowValues[i] = formatExclusionsPill();
     if (i == 2) rowValues[i] = std::to_string(batchSize);
-    if (i == 3) rowValues[i] = autoIndexOnOpen ? "ON" : "OFF";
+    if (i == 3) GUI.setCheckboxRow(rowItems[i], autoIndexOnOpen);
     if (i == 4) rowValues[i] = (filterMode == FilterMode::FOLDER_TREE) ? "Folder Tree" : "Automatic";
     if (i == 6) rowValues[i] = swapNavButtons ? "Scroll List" : "Open Panels";
     if (!rowValues[i].empty()) rowItems[i].value = rowValues[i].c_str();

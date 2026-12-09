@@ -106,13 +106,6 @@ void CalibreConnectActivity::startWebServer() {
   }
 }
 
-void CalibreConnectActivity::stopWebServer() {
-  if (webServer) {
-    webServer->stop();
-    webServer.reset();
-  }
-}
-
 void CalibreConnectActivity::loop() {
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     exitRequested = true;

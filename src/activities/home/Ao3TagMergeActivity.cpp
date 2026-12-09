@@ -611,9 +611,7 @@ void Ao3TagMergeActivity::buildSecondaryScreen(UiScreen& uiScreen) {
     for (int i = 0; i < count; i++) {
         items[i].label = pickerItems[i].name.c_str();
         items[i].actionValue = i; // Ensure FUI knows the row index for touches
-        if (pickerItems[i].selected) {
-            items[i].value = "•";
-        }
+        GUI.setCheckboxRow(items[i], pickerItems[i].selected);
     }
 
     // Bind FUI touch interactions natively

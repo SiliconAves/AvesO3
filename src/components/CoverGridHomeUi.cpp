@@ -16,6 +16,7 @@
 #include "UITheme.h"
 #include "fontIds.h"
 #include "icons/ao3library.h"
+#include "icons/blocks.h"
 #include "icons/book.h"
 #include "icons/bookmarkheart.h"
 #include "icons/folder.h"
@@ -38,7 +39,8 @@ constexpr int COVER_ROW_EXTRA_HEIGHT = 8;
 
 // Indexed by CoverGridHomeUi::Tab (Next/Prev are drawn as chevrons, not icons).
 constexpr const uint8_t* TAB_ICONS[] = {Ao3libraryIcon, RecentIcon, LibraryIcon, BookmarkheartIcon,
-                                        TransferIcon,   FolderIcon, GlobeIcon,   Settings2Icon};
+                                        TransferIcon,   FolderIcon, GlobeIcon,   Settings2Icon,
+                                        BlocksIcon};
 static_assert(sizeof(TAB_ICONS) / sizeof(TAB_ICONS[0]) == static_cast<size_t>(CoverGridHomeUi::Tab::Next),
               "TAB_ICONS must match the icon tabs in CoverGridHomeUi::Tab");
 
@@ -55,20 +57,28 @@ void drawChevron(const GfxRenderer& r, fui::Rect b, bool right) {
 }
 }  // namespace
 
-CoverGridHomeUi::Tab CoverGridHomeUi::tabAt(int page, int index, bool opds) {
+CoverGridHomeUi::Tab CoverGridHomeUi::tabAt(int page, int index, bool opds, bool plugins) {
   using T = Tab;
   static constexpr T PAGE0[] = {T::Ao3, T::Dashboard, T::Library, T::Bookmarks, T::Transfer, T::Next};
-  static constexpr T PAGE1[] = {T::Prev, T::Files, T::Opds, T::Settings};
   if (page == 0) return PAGE0[index];
-  return (!opds && index >= 2) ? PAGE1[index + 1] : PAGE1[index];  // no OPDS: skip its slot
+  if (index == 0) return T::Prev;
+  if (index == 1) return T::Files;
+  if (opds) {
+    if (index == 2) return T::Opds;
+    if (index == 3) return T::Settings;
+    return T::Plugins;
+  }
+  if (index == 2) return T::Settings;
+  return T::Plugins;
 }
 
 CoverGridHomeUi::CoverGridHomeUi(GfxRenderer& renderer)
     : UiAppHost(renderer), coverCache(renderer), renderer(renderer) {}
 
-void CoverGridHomeUi::begin(const std::vector<RecentBook>& recent, bool opds, bool continuing) {
+void CoverGridHomeUi::begin(const std::vector<RecentBook>& recent, bool opds, bool plugins, bool continuing) {
   books = &recent;
   hasOpds = opds;
+  hasPlugins = plugins;
   hasContinueReading = continuing;
   if (!recent.empty()) coverCache.begin();
   resetUi();
@@ -152,15 +162,19 @@ void CoverGridHomeUi::draw(UiScreen& screen) {
   coverCache.prepare();
   const auto& theme = screen.theme();
   const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true);
-  screen.setContentMarginFromScreen(fui::Insets{
-      static_cast<int16_t>(safe.y), static_cast<int16_t>(renderer.getScreenWidth() - safe.x - safe.width),
-      static_cast<int16_t>(renderer.getScreenHeight() - safe.y - safe.height), static_cast<int16_t>(safe.x)});
+  // Sides clear the rounded corners like the header, so the grid lines up under it.
+  const int corner = BoardConfig::ACTIVE.cornerRadius;
+  const auto left = static_cast<int16_t>(std::max(safe.x, corner));
+  const auto right = static_cast<int16_t>(std::max(renderer.getScreenWidth() - safe.x - safe.width, corner));
+  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(safe.y), right,
+                                                static_cast<int16_t>(renderer.getScreenHeight() - safe.y - safe.height),
+                                                left});
   // Horizontal inset sized so the outer cover columns (content x plus the
   // grid's cell inset) sit on the theme's side-padding line: the heading and
   // tabs then align with the clock and battery, which tuck a few px further
   // in (headerStatusInset's optical bias).
   const int16_t hInset = std::max<int16_t>(
-      0, static_cast<int16_t>(UITheme::getInstance().getMetrics().headerSidePadding - COVER_CELL_INSET - safe.x));
+      0, static_cast<int16_t>(UITheme::getInstance().getMetrics().headerSidePadding - COVER_CELL_INSET - left));
   // Drop the status band, hero, and grid down: touch boards get a full step
   // (no button-hint band to fit), button boards a modest nudge. The tabs stay
   // put (bottom-anchored below).
@@ -173,9 +187,22 @@ void CoverGridHomeUi::draw(UiScreen& screen) {
   screen.takeTop(UITheme::getInstance().getMetrics().batteryBarHeight, theme.spaceSm);
   // Button boards run tighter above the tabs to make room for the top step.
   const int16_t tabGap = BoardConfig::hasTouch() ? theme.spaceSm : static_cast<int16_t>(4);
+  const auto& board = BoardConfig::ACTIVE;
   auto tabRect = screen.takeBottom(UITheme::getInstance().getMetrics().coverGridTabBarHeight, tabGap);
+  // The board's tab height sits at the bottom of the theme's slot, then its
+  // offset lower; the slot itself is unchanged, so the grid keeps its size.
+  const auto tabHeight = static_cast<int16_t>(tabRect.height * board.tabBarHeightPct / 100);
+  tabRect.y = static_cast<int16_t>(tabRect.y + tabRect.height - tabHeight + board.tabBarOffsetY);
+  tabRect.height = tabHeight;
+  // The board's share of the row the tabs spread across, centered.
+  const auto fitTabWidth = [&board](fui::Rect rect) {
+    const auto width = static_cast<int16_t>(rect.width * board.tabBarWidthPct / 100);
+    rect.x = static_cast<int16_t>(rect.x + (rect.width - width) / 2);
+    rect.width = width;
+    return rect;
+  };
   if (books->empty()) {
-    drawTabs(screen, tabRect.inset(fui::Insets{0, COVER_CELL_INSET, 0, COVER_CELL_INSET}));
+    drawTabs(screen, fitTabWidth(tabRect.inset(fui::Insets{0, COVER_CELL_INSET, 0, COVER_CELL_INSET})));
     drawEmpty(screen);
     drawHeaderBand();
     return;
@@ -195,7 +222,7 @@ void CoverGridHomeUi::draw(UiScreen& screen) {
   drawGrid(screen);
   tabRect.x = gridBounds.x + grid.cellInset.left;
   tabRect.width = gridBounds.width - grid.cellInset.left - grid.cellInset.right;
-  drawTabs(screen, tabRect);
+  drawTabs(screen, fitTabWidth(tabRect));
   drawHeaderBand();
 }
 
@@ -351,7 +378,7 @@ void CoverGridHomeUi::drawGrid(UiScreen& screen) {
 }
 
 void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
-    const int count = tabCount(menuPage, hasOpds);
+  const int count = tabCount(menuPage, hasOpds, hasPlugins);
   for (int i = 0; i < count; ++i) {
     auto& tab = tabItems[i];
     tab.value = books->size() + i;
@@ -369,7 +396,7 @@ void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
     using T = CoverGridHomeUi::Tab;
     const auto& self = *static_cast<CoverGridHomeUi*>(user);
     const int index = tab.value - static_cast<int>(self.books->size());
-    const T t = CoverGridHomeUi::tabAt(self.menuPage, index, self.hasOpds);
+    const T t = CoverGridHomeUi::tabAt(self.menuPage, index, self.hasOpds, self.hasPlugins);
     if (t == T::Next || t == T::Prev) {
       drawChevron(self.renderer, iconRect, t == T::Next);
     } else {
@@ -377,8 +404,8 @@ void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
     }
     return true;
   };
-  tabs.tabStyles.normal.background = fui::Paint::solid(fui::Color::White);
-  tabs.tabStyles.selected.background = fui::Paint::solid(fui::Color::White);
+  // No pill fill; the underline marks the selected tab.
+  tabs.tabStyles.explicitlySet = true;
   tabs.selectedUnderline = 2;
   tabs.distributedSlotWidth = 0;
   fui::tabBar(screen.frame(), rect, tabs);

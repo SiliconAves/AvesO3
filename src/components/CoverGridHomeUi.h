@@ -19,12 +19,14 @@ class CoverGridHomeUi final : public UiAppHost {
   static constexpr int MAX_BOOKS = 1 + GRID_COLUMNS * GRID_ROWS;
   static_assert(MAX_BOOKS <= HomeCoverCache::MAX_COVERS);
   explicit CoverGridHomeUi(GfxRenderer& renderer);
-  void begin(const std::vector<RecentBook>& books, bool hasOpds, bool hasContinueReading);
+  void begin(const std::vector<RecentBook>& books, bool hasOpds, bool hasPlugins, bool hasContinueReading);
   void refreshCoverPaths();
-  // Order of the first 8 values must match TAB_ICONS in the .cpp.
-  enum class Tab { Ao3, Dashboard, Library, Bookmarks, Transfer, Files, Opds, Settings, Next, Prev };
-  static int tabCount(int page, bool opds) { return page == 0 ? 6 : (opds ? 4 : 3); }
-  static Tab tabAt(int page, int index, bool opds);
+  // Order of the first 9 values must match TAB_ICONS in the .cpp.
+  enum class Tab { Ao3, Dashboard, Library, Bookmarks, Transfer, Files, Opds, Settings, Plugins, Next, Prev };
+  static int tabCount(int page, bool opds, bool plugins) {
+    return page == 0 ? 6 : (3 + (opds ? 1 : 0) + (plugins ? 1 : 0));
+  }
+  static Tab tabAt(int page, int index, bool opds, bool plugins);
   void setMenuPage(int page) { menuPage = page; }
   void setSelection(int selection) { selected = selection; }
   // Last drawn hero card, for the long-press hit test in HomeActivity.
@@ -72,6 +74,7 @@ class CoverGridHomeUi final : public UiAppHost {
   std::string heroTitle;  // title with the pin mark prepended
   int progress = -1;
   bool hasOpds = false;
+  bool hasPlugins = false;
   bool hasContinueReading = false;
   char progressText[12]{};
   // Component styles and interaction tables stay off the render task's stack.
