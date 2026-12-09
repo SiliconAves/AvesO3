@@ -123,8 +123,13 @@ void CoverGridHomeUi::refreshCoverPaths() {
 void CoverGridHomeUi::refreshCoverPath(size_t index) {
   if (index >= books->size() || index >= coverPaths.size()) return;
   coverCache.invalidate(index);
-  coverPaths[index] =
-      thumbHeight > 0 ? UITheme::getCoverThumbPath((*books)[index].coverBmpPath, thumbHeight) : std::string();
+  coverPaths[index].clear();
+  if (thumbHeight > 0 && !(*books)[index].coverBmpPath.empty()) {
+    std::string path = UITheme::getCoverThumbPath((*books)[index].coverBmpPath, thumbHeight);
+    if (Storage.exists(path.c_str())) {
+      coverPaths[index] = std::move(path);
+    }
+  }
 }
 
 int CoverGridHomeUi::thumbHeightFor() const { return thumbHeight > 0 ? thumbHeight : THUMB_HEIGHT; }

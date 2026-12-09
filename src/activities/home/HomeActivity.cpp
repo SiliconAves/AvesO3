@@ -141,6 +141,14 @@ void HomeActivity::fillCoverGridFromLibrary() {
   }
 }
 
+namespace {
+bool isAo3CachedBook(const std::string& thumbBmpPath) {
+  const size_t slash = thumbBmpPath.find_last_of('/');
+  if (slash == std::string::npos) return false;
+  return Storage.exists((thumbBmpPath.substr(0, slash + 1) + "ao3_library_info").c_str());
+}
+}  // namespace
+
 void HomeActivity::resolveGridCoverPaths() {
   for (auto& book : recentBooks) {
     if (!book.coverBmpPath.empty()) continue;
@@ -152,7 +160,9 @@ void HomeActivity::resolveGridCoverPaths() {
         LOG_ERR("HOME", "OOM: EPUB thumbnail path");
         continue;
       }
-      book.coverBmpPath = epub->getThumbBmpPath();
+      const std::string thumbPath = epub->getThumbBmpPath();
+      if (isAo3CachedBook(thumbPath)) continue;
+      book.coverBmpPath = thumbPath;
     } else if (FsHelpers::hasXtcExtension(book.path)) {
       auto xtc = makeUniqueNoThrow<Xtc>(book.path, "/.crosspoint");
       if (!xtc) {
@@ -174,7 +184,12 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
       LOG_ERR("HOME", "OOM: cover EPUB");
       return;
     }
-    book.coverBmpPath = epub->getThumbBmpPath();
+    const std::string thumbPath = epub->getThumbBmpPath();
+    if (isAo3CachedBook(thumbPath)) {
+      book.coverBmpPath.clear();
+      return;
+    }
+    book.coverBmpPath = thumbPath;
     if (Storage.exists(epub->getThumbBmpPath(height).c_str())) return;
     if (!showingLoading) {
       showingLoading = true;
