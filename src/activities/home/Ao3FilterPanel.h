@@ -168,18 +168,24 @@ class Ao3FilterPanel {
       {329, 34},  // kRowOrder
       {384, 36},  // kRowConfirm
   };
+  static constexpr PanelRow kTouchRows[kRowCount] = {
+      {21, 52},   // kRowSearch
+      {143, 45},  // kRowFandom
+      {195, 45},  // kRowRelationship
+      {247, 45},  // kRowRatingStatus
+      {299, 45},  // kRowSavedSearches
+      {379, 45},  // kRowSortBy
+      {431, 45},  // kRowOrder
+      {503, 47},  // kRowConfirm
+  };
 
-  static constexpr int overlayHeight() {
-    return kRows[kRowConfirm].y + kRows[kRowConfirm].h + 34;
+  const PanelRow& rowSpec(int row) const {
+    return mappedInput_.hasTouch() ? kTouchRows[row] : kRows[row];
   }
 
-  static int rowAt(int ty) {
-    for (int i = 0; i < kRowCount; ++i) {
-      if (ty >= kOverlayTopY + kRows[i].y && ty < kOverlayTopY + kRows[i].y + kRows[i].h) {
-        return i;
-      }
-    }
-    return -1;
+  int overlayHeight() const {
+    const auto& confirm = rowSpec(kRowConfirm);
+    return confirm.y + confirm.h + (mappedInput_.hasTouch() ? 45 : 34);
   }
 
   static void chipRect(int index, int screenWidth, int& x, int& w) {
@@ -192,34 +198,19 @@ class Ao3FilterPanel {
     w = (index == kChipCount - 1) ? (innerX + innerW - x) : slotW;
   }
 
-  static int chipAt(int tx, int screenWidth) {
-    for (int i = 0; i < kChipCount; ++i) {
-      int x = 0, w = 0;
-      chipRect(i, screenWidth, x, w);
-      if (tx >= x && tx < x + w) return i;
-    }
-    return -1;
-  }
-
   static constexpr int kBarIconSize = 24;
   static constexpr int kBarIconPadRight = 12;
-  static constexpr int kBarIconCenterSpacing = 44;  // >= 44px between centers for touch
+  static constexpr int kBarIconCenterSpacing = 44;
+  static constexpr int kTouchBarIconCenterSpacing = 51;
 
   static int clearIconX(int screenWidth) {
     const int barRight = screenWidth - kBarMargin;
     return barRight - kBarIconPadRight - kBarIconSize;
   }
 
-  static int saveIconX(int screenWidth) {
-    return clearIconX(screenWidth) - kBarIconCenterSpacing;
-  }
-
-  static BarFocus barZoneAt(int tx, int screenWidth) {
-    const int clearBoundary = clearIconX(screenWidth) - 10;
-    const int saveBoundary = saveIconX(screenWidth) - 10;
-    if (tx >= clearBoundary) return BarFocus::Clear;
-    if (tx >= saveBoundary) return BarFocus::Save;
-    return BarFocus::Query;
+  static int saveIconX(int screenWidth, bool isTouch) {
+    return clearIconX(screenWidth) -
+           (isTouch ? kTouchBarIconCenterSpacing : kBarIconCenterSpacing);
   }
 
   bool isRowDisabled(int row) const;
@@ -235,8 +226,23 @@ class Ao3FilterPanel {
   uint8_t chipIndex_ = 0;
   bool skipNextConfirmRelease_ = false;
   bool isSearchSaved_ = false;
+  LoopOutcome pendingTouchOutcome_ = LoopOutcome::NONE;
   std::vector<SavedSearchEntry> pendingSavedSearches_;
   std::vector<SavedSearchEntry> activeSavedSearches_;
+
+  // Overlay FreeInkUI support
+  static constexpr freeink::ui::ActionId ACTION_OVERLAY_DISMISS = 1;
+  static constexpr freeink::ui::ActionId ACTION_OVERLAY_ROW = 2;
+  static constexpr freeink::ui::ActionId ACTION_OVERLAY_BAR_ZONE = 3;
+  static constexpr freeink::ui::ActionId ACTION_OVERLAY_CHIP = 4;
+
+  void configureOverlayFonts();
+  void restoreScaleFonts();
+  void setupOverlayUi();
+  LoopOutcome activateOverlayRow(int row);
+  void buildOverlayScreen(UiAppHost::UiScreen& screen);
+  static void overlayScreenTrampoline(UiAppHost::UiScreen& screen, void* user);
+  static void onOverlayActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
 
   // Pickers support
   std::vector<std::string> pickerItems_;
