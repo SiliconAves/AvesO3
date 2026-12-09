@@ -45,8 +45,24 @@ void PinLockActivity::loop() {
 
 void PinLockActivity::render(RenderLock&&) {
   renderer.clearScreen();
+  if (lockedOut) {
+    renderLockout();
+    return;
+  }
   renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2, I18N.get(titleId));
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+}
+
+void PinLockActivity::renderLockout() {
+  const StrId lines[] = {StrId::STR_PIN_LOCKOUT_LINE1, StrId::STR_PIN_LOCKOUT_LINE2};
+  const int lineHeight = renderer.getLineHeight(LAVISHLY_24_FONT_ID);
+  int y = (renderer.getScreenHeight() - lineHeight * 2) / 2;
+  for (const StrId line : lines) {
+    renderer.drawCenteredText(LAVISHLY_24_FONT_ID, y, I18N.get(line));
+    y += lineHeight;
+  }
+  renderer.displayBuffer(HalDisplay::FULL_REFRESH);
+  lockoutShown = true;
 }
 
 void PinLockActivity::launchKeyboard(const StrId title) {
@@ -70,6 +86,12 @@ void PinLockActivity::onKeyboardResult(const ActivityResult& result) {
 
   if (mode == Mode::Unlock) {
     if (result.isCancelled || !entry || entry->text != SETTINGS.parentalPin) {
+      if (!result.isCancelled && ++wrongPins >= MAX_WRONG_PINS) {
+        LOG_INF("PIN", "Wrong PIN %u times, locking out", wrongPins);
+        lockedOut = true;
+        requestUpdate();
+        return;
+      }
       launchKeyboard(result.isCancelled ? StrId::STR_ENTER_PIN : StrId::STR_INCORRECT_PIN);
       return;
     }
