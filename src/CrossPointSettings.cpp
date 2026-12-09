@@ -1,13 +1,20 @@
 #include "CrossPointSettings.h"
 
 #include <BlePageTurnerJson.h>
+#include <DeviceSecret.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <Memory.h>
 #include <ObfuscationUtils.h>
+#include <esp_random.h>
+#include <mbedtls/base64.h>
+#include <wolfssl/wolfcrypt/aes.h>
+#include <wolfssl/wolfcrypt/hash.h>
 
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <string>
 
 #include "I18nKeys.h"
@@ -28,6 +35,82 @@ constexpr size_t OBF_KEY_BUF = 64;
 void copyToField(char* dest, const char* src, const size_t maxLen) {
   strncpy(dest, src, maxLen - 1);
   dest[maxLen - 1] = '\0';
+}
+
+// The parental PIN at rest: base64(iv || ciphertext || tag), AES-256-GCM under
+// sha256("parental-pin:" || device secret). The key never leaves the device, so a
+// copied settings.json does not give the PIN away.
+constexpr size_t PIN_MAX_LEN = sizeof(CrossPointSettings::parentalPin) - 1;
+constexpr size_t PIN_IV_LEN = 12;
+constexpr size_t PIN_TAG_LEN = 16;
+constexpr size_t PIN_SEALED_MAX = PIN_IV_LEN + PIN_MAX_LEN + PIN_TAG_LEN;
+constexpr size_t PIN_SEALED_B64_MAX = 4 * ((PIN_SEALED_MAX + 2) / 3) + 1;
+
+bool pinKey(uint8_t (&out)[32]) {
+  uint8_t secret[32];
+  if (!deviceSecret(secret)) return false;
+  static constexpr char LABEL[] = "parental-pin:";
+  uint8_t input[sizeof(LABEL) - 1 + sizeof(secret)];
+  memcpy(input, LABEL, sizeof(LABEL) - 1);
+  memcpy(input + sizeof(LABEL) - 1, secret, sizeof(secret));
+  return wc_Sha256Hash(input, sizeof(input), out) == 0;
+}
+
+// wolfSSL's Aes carries the GCM tables (KBs): heap, not the task stack. Only
+// built on a settings save or load, never in a render path.
+struct PinAesGcm {
+  std::unique_ptr<Aes> aes = makeUniqueNoThrow<Aes>();
+  bool ready = aes && wc_AesInit(aes.get(), nullptr, INVALID_DEVID) == 0;
+  ~PinAesGcm() {
+    if (ready) wc_AesFree(aes.get());
+  }
+};
+
+bool sealPin(const char* pin, char (&out)[PIN_SEALED_B64_MAX]) {
+  const size_t len = strlen(pin);
+  uint8_t key[32];
+  if (len == 0 || len > PIN_MAX_LEN || !pinKey(key)) return false;
+  uint8_t raw[PIN_SEALED_MAX];
+  uint8_t* iv = raw;
+  uint8_t* cipher = raw + PIN_IV_LEN;
+  uint8_t* tag = cipher + len;
+  esp_fill_random(iv, PIN_IV_LEN);
+  PinAesGcm gcm;
+  if (!gcm.ready || wc_AesGcmSetKey(gcm.aes.get(), key, sizeof(key)) != 0 ||
+      wc_AesGcmEncrypt(gcm.aes.get(), cipher, reinterpret_cast<const uint8_t*>(pin), len, iv, PIN_IV_LEN, tag,
+                       PIN_TAG_LEN, nullptr, 0) != 0) {
+    return false;
+  }
+  size_t encodedLen = 0;
+  return mbedtls_base64_encode(reinterpret_cast<unsigned char*>(out), sizeof(out), &encodedLen, raw,
+                               PIN_IV_LEN + len + PIN_TAG_LEN) == 0;
+}
+
+// False if the data was altered, sealed on another device, or the key is unavailable.
+bool openPin(const char* sealed, char (&out)[PIN_MAX_LEN + 1]) {
+  out[0] = '\0';
+  const size_t sealedLen = strnlen(sealed, PIN_SEALED_B64_MAX);
+  uint8_t raw[PIN_SEALED_MAX];
+  size_t rawLen = 0;
+  if (sealedLen >= PIN_SEALED_B64_MAX ||
+      mbedtls_base64_decode(raw, sizeof(raw), &rawLen, reinterpret_cast<const unsigned char*>(sealed), sealedLen) !=
+          0 ||
+      rawLen <= PIN_IV_LEN + PIN_TAG_LEN) {
+    return false;
+  }
+  const size_t len = rawLen - PIN_IV_LEN - PIN_TAG_LEN;
+  uint8_t key[32];
+  if (!pinKey(key)) return false;
+  uint8_t plain[PIN_MAX_LEN];
+  PinAesGcm gcm;
+  if (!gcm.ready || wc_AesGcmSetKey(gcm.aes.get(), key, sizeof(key)) != 0 ||
+      wc_AesGcmDecrypt(gcm.aes.get(), plain, raw + PIN_IV_LEN, len, raw, PIN_IV_LEN, raw + PIN_IV_LEN + len,
+                       PIN_TAG_LEN, nullptr, 0) != 0) {
+    return false;
+  }
+  memcpy(out, plain, len);
+  out[len] = '\0';
+  return true;
 }
 
 }  // namespace
@@ -109,9 +192,16 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   doc["longPressMenuFunction"] = longPressMenuFunction;
   doc["shortPwrBtn"] = shortPwrBtn;
 
-  // Parental PIN lock — not in SettingsList; the PIN is only ever stored obfuscated.
+  // Parental PIN lock — not in SettingsList; the PIN is stored encrypted, or obfuscated
+  // if the device key is unavailable so the lock still works.
   if (parentalPin[0] != '\0') {
-    doc["parentalPin_obf"] = obfuscation::obfuscateToBase64(parentalPin);
+    char sealedPin[PIN_SEALED_B64_MAX];
+    if (sealPin(parentalPin, sealedPin)) {
+      doc["parentalPin_enc"] = sealedPin;
+    } else {
+      LOG_ERR("CPS", "PIN encryption unavailable; storing it obfuscated");
+      doc["parentalPin_obf"] = obfuscation::obfuscateToBase64(parentalPin);
+    }
   }
   doc["pinLockEnabled"] = pinLockEnabled;
 
@@ -299,13 +389,24 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
 
   // Parental PIN — a lock without a valid PIN would be unopenable, so any bad
   // value disables the lock rather than trusting it.
-  if (doc["parentalPin_obf"].is<const char*>()) {
+  const bool encryptedPin = doc["parentalPin_enc"].is<const char*>();
+  if (encryptedPin || doc["parentalPin_obf"].is<const char*>()) {
     bool ok = false;
     bool tooLong = false;
-    const std::string pin =
-        obfuscation::deobfuscateFromBase64(doc["parentalPin_obf"] | "", sizeof(parentalPin) - 1, &ok, &tooLong);
-    if (ok && isValidPin(pin.c_str())) {
-      copyToField(parentalPin, pin.c_str(), sizeof(parentalPin));
+    char pin[PIN_MAX_LEN + 1] = "";
+    if (encryptedPin) {
+      ok = openPin(doc["parentalPin_enc"] | "", pin);
+    } else {
+      const std::string legacy =
+          obfuscation::deobfuscateFromBase64(doc["parentalPin_obf"] | "", PIN_MAX_LEN, &ok, &tooLong);
+      copyToField(pin, legacy.c_str(), sizeof(pin));
+      // Move an obfuscated PIN to the encrypted form, unless the key is unavailable
+      // (re-saving would only write the obfuscated form again on every load).
+      uint8_t probe[32];
+      if (pinKey(probe)) needsResave = true;
+    }
+    if (ok && isValidPin(pin)) {
+      copyToField(parentalPin, pin, sizeof(parentalPin));
     } else {
       pinLockEnabled = 0;
       parentalPin[0] = '\0';
