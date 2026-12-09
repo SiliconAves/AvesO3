@@ -81,3 +81,9 @@ python fontconvert.py ubuntu_8_regular 8 \
 echo ""
 echo "Running compression verification..."
 python verify_compression.py ../builtinFonts/
+
+# Script face for the wake lock's wrong-PIN message, subset to Latin-1 to keep flash small.
+pyftsubset ../builtinFonts/source/LavishlyYours/LavishlyYours-Regular.ttf \
+  --unicodes="U+0020-007E,U+00A0-00FF" --layout-features='*' --output-file=LavishlyYours-Latin1.ttf
+python fontconvert.py lavishlyyours_24_regular 24 LavishlyYours-Latin1.ttf > ../builtinFonts/lavishlyyours_24_regular.h
+rm -f LavishlyYours-Latin1.ttf

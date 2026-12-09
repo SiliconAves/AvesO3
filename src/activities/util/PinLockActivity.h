@@ -1,6 +1,7 @@
 #pragma once
 #include <I18n.h>
 
+#include <atomic>
 #include <string>
 #include <utility>
 
@@ -10,7 +11,8 @@
 // one exists, then asks for a new 4-digit PIN twice. Unlock mode (boot/wake)
 // asks for the PIN and only then continues to the destination that boot would
 // otherwise have opened directly. Digits are entered on the keyboard's number
-// pad; this activity only shows the prompt behind it.
+// pad; this activity only shows the prompt behind it. Too many wrong PINs in
+// Unlock mode show a lockout message, then the device sleeps.
 class PinLockActivity final : public Activity {
  public:
   enum class Mode { Setup, Unlock };
@@ -23,6 +25,9 @@ class PinLockActivity final : public Activity {
   void loop() override;
   void render(RenderLock&&) override;
   bool blocksGlobalShortcuts() const override { return mode == Mode::Unlock; }
+  // Sleep timing starts once the lockout message is on screen, not when it is requested.
+  bool preventAutoSleep() override { return lockedOut && !lockoutShown; }
+  unsigned long autoSleepTimeoutMs() const override { return lockedOut ? LOCKOUT_SLEEP_MS : 0; }
 
  private:
   enum class Stage { VerifyCurrent, EnterNew, ConfirmNew, Unlock };
@@ -30,6 +35,10 @@ class PinLockActivity final : public Activity {
   void launchKeyboard(StrId title);
   void onKeyboardResult(const ActivityResult& result);
   void continueAfterUnlock();
+  void renderLockout();
+
+  static constexpr uint8_t MAX_WRONG_PINS = 3;
+  static constexpr unsigned long LOCKOUT_SLEEP_MS = 5000;
 
   Mode mode;
   Stage stage;
@@ -44,4 +53,8 @@ class PinLockActivity final : public Activity {
   // Set when the keyboard could not be allocated; Confirm retries.
   bool keyboardLaunchFailed = false;
   StrId titleId = StrId::STR_ENTER_PIN;
+  uint8_t wrongPins = 0;
+  bool lockedOut = false;
+  // Set by the render task after the lockout message is displayed.
+  std::atomic<bool> lockoutShown{false};
 };
