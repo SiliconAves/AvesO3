@@ -9,6 +9,7 @@
 #include "../../Ao3ViewEntry.h"
 #include "../../BookStatus.h"
 #include "../../util/ButtonNavigator.h"
+#include "Ao3CardRenderer.h"
 #include "Ao3FilterPanel.h"
 #include "Ao3LibrarySettingsActivity.h"
 
@@ -61,8 +62,7 @@ class Ao3LibraryActivity final : public Activity {
 
   // Geometry of the visible entries, recorded by renderLibrary() so the touch
   // hit-test in loop() always matches what was drawn.
-  int entrySlotPx_ = 0;
-  int entryTopPx_[3] = {0, 0, 0};
+  Ao3CardListLayout cardLayout_;
 
   // Library settings / filter mode config
   FilterMode filterMode = FilterMode::AUTOMATIC;
@@ -81,19 +81,6 @@ class Ao3LibraryActivity final : public Activity {
   void loadViewEntries();
   void loadPageCache(int page);
   BookStatus getBookStatus(uint32_t cacheHash);
-
-  void renderEntry(RenderLock& lock, int y, const ViewEntry& ve, int cacheSlot, bool selected);
-  void drawAo3Square(RenderLock& lock, int x, int y, int s, char rating, char warning,
-                     bool completed, BookStatus status, int markedPosition = -1);
-
-  void renderSymbol(int x, int y, int s, char c, bool tl, bool tr, bool bl, bool br,
-                    int yOffset = 0);
-  void renderStatusSymbol(int x, int y, int s, BookStatus status, bool tl, bool tr, bool bl,
-                          bool br, int yOffset = 0, int markedPosition = -1);
-  void renderWarningSymbol(int x, int y, int s, char warning, bool tl, bool tr, bool bl, bool br,
-                           int yOffset = 0);
-  void renderCompletionSymbol(int x, int y, int s, bool completed, bool tl, bool tr, bool bl,
-                              bool br, int yOffset = 0);
 
   void loadFilterMode();
   void rebuildViewEntries();

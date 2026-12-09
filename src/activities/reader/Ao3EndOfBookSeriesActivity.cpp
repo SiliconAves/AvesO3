@@ -194,18 +194,11 @@ void Ao3EndOfBookSeriesActivity::loop() {
       return;
     }
 
-    // Title+author band of each visible entry (the dithered selection area), or -1.
-    auto entryAt = [&](const int x, const int y) -> int {
-      const int bandTop = contentStartPx_ - 3;
-      if (entrySlotPx_ <= 0 || x < 20 + 56 + 15 - 8 || x >= sw - 15 || y < bandTop) return -1;
-      const int row = (y - bandTop) / entrySlotPx_;
-      if (row > 2 || (y - bandTop) % entrySlotPx_ >= 56 + 6) return -1;
-      const int idx = (static_cast<int>(selectorIndex) / 3) * 3 + row;
-      return idx < static_cast<int>(viewEntries.size()) ? idx : -1;
-    };
-
+    // Header row of each visible entry (AO3 square + dithered selection band), or -1.
     if (mappedInput.wasScreenTapped(tx, ty)) {
-      const int hit = entryAt(tx, ty);
+      const int pageStart = (static_cast<int>(selectorIndex) / 3) * 3;
+      const int hit =
+          cardLayout_.hitTest(tx, ty, sw, pageStart, static_cast<int>(viewEntries.size()));
       if (hit >= 0) {
         selectorIndex = static_cast<size_t>(hit);
         touchOpen = true;
@@ -324,27 +317,26 @@ void Ao3EndOfBookSeriesActivity::render(RenderLock&& lock) {
     const int startIdx = (selectorIndex / 3) * 3;
     const int endIdx   = std::min(startIdx + 3, static_cast<int>(viewEntries.size()));
 
-    const int topPad       = 18;
-    const int contentEnd   = renderer.getScreenHeight() - metrics.buttonHintsHeight;
-    const int entrySlot    = (contentEnd - (42 + topPad)) / 3;
-    const int contentStart = 48 + topPad;
+    const int contentTop = 48;
+    const int contentEnd = renderer.getScreenHeight() - metrics.buttonHintsHeight;
 
-    // Save geometry for touch hit-testing
-    entrySlotPx_    = entrySlot;
-    contentStartPx_ = contentStart;
+    // Compute and save geometry for touch hit-testing
+    cardLayout_ = Ao3CardListLayout::compute(renderer, contentTop, contentEnd);
 
     const int currentPage = static_cast<int>(selectorIndex) / 3;
     if (currentPage != cachedPage) {
       loadPageCache(currentPage);
     }
 
-    int y = contentStart;
     for (int i = startIdx; i < endIdx; i++) {
+      const int slot = i - startIdx;
       const bool selected = (i == static_cast<int>(selectorIndex));
-      renderEntry(lock, y, viewEntries[i], i - startIdx, selected);
-      y += entrySlot;
+      Ao3CardRenderer::renderCard(renderer, lock, cardLayout_.entryTop[slot], viewEntries[i],
+                                  pageCache[slot], pageCacheStatus[slot], wrappedSummary[slot],
+                                  selected);
       if (i < endIdx - 1) {
-        renderer.drawLine(15, y - topPad, renderer.getScreenWidth() - 15, y - topPad);
+        const int divY = contentTop + (slot + 1) * cardLayout_.entrySlot;
+        renderer.drawLine(15, divY, renderer.getScreenWidth() - 15, divY);
       }
     }
   }
@@ -353,191 +345,4 @@ void Ao3EndOfBookSeriesActivity::render(RenderLock&& lock) {
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
   renderer.displayBuffer();
-}
-
-// ---------------------------------------------------------------------------
-//  renderEntry — mirrors Ao3LibraryActivity exactly
-// ---------------------------------------------------------------------------
-
-void Ao3EndOfBookSeriesActivity::renderEntry(RenderLock& lock, int y, const ViewEntry& ve,
-                                             int cacheSlot, bool selected) {
-  const int margin          = 20;
-  const int selectionHeight = 56;
-  const int squareSize      = selectionHeight;
-  const int textX           = margin + squareSize + 15;
-
-  if (selected) {
-    renderer.fillRoundedRect(textX - 8, y - 3,
-                             renderer.getScreenWidth() - textX - 15,
-                             selectionHeight + 6, 8, LightGray);
-  }
-
-  const Ao3LibraryMetadata& meta       = pageCache[cacheSlot];
-  const bool                metaLoaded = meta.isValid();
-
-  const char rating    = metaLoaded ? meta.rating         : '-';
-  const char warning   = metaLoaded ? meta.warning        : 0;
-  const bool completed = metaLoaded ? (bool)meta.isCompleted : false;
-
-  drawAo3Square(lock, margin, y, squareSize, rating, warning, completed, pageCacheStatus[cacheSlot]);
-
-  std::string title      = metaLoaded && meta.title[0]  ? std::string(meta.title)  : std::string(ve.title);
-  std::string authorText = metaLoaded && meta.author[0] ? std::string(meta.author) : std::string(ve.authorKey);
-
-  if (metaLoaded && meta.seriesName[0] != 0) {
-    if (authorText.length() > 11) {
-      authorText = authorText.substr(0, 11) + ".";
-    }
-    char seriesBuf[256];
-    if (meta.seriesPart > 0) {
-      sprintf(seriesBuf, " \xE2\x80\xA2 %d of %s", meta.seriesPart, meta.seriesName);
-    } else {
-      sprintf(seriesBuf, " \xE2\x80\xA2 %s", meta.seriesName);
-    }
-    authorText += seriesBuf;
-  }
-
-  const int maxTextWidth = renderer.getScreenWidth() - textX - 25;
-
-  auto truncateToFit = [&](std::string& text, int fontId, EpdFontFamily::Style style) {
-    if (renderer.getTextWidth(fontId, text.c_str(), style) > maxTextWidth) {
-      while (!text.empty() &&
-             renderer.getTextWidth(fontId, (text + "..").c_str(), style) > maxTextWidth) {
-        while (!text.empty()) {
-          const char c = text.back();
-          text.pop_back();
-          if ((c & 0xC0) != 0x80) break;
-        }
-      }
-      text += "..";
-    }
-  };
-
-  truncateToFit(title,      UI_12_FONT_ID, EpdFontFamily::BOLD);
-  truncateToFit(authorText, UI_10_FONT_ID, EpdFontFamily::REGULAR);
-
-  renderer.drawText(UI_12_FONT_ID, textX, y + 6,  title.c_str(),      true, EpdFontFamily::BOLD);
-  renderer.drawText(UI_10_FONT_ID, textX, y + 32, authorText.c_str());
-
-  if (metaLoaded) {
-    int blockY = y + selectionHeight + 12;
-
-    int tagX = margin;
-    for (int j = 0; j < 4; j++) {
-      if (meta.tags[j][0] == 0) break;
-      const int tagW = renderer.getTextWidth(SMALL_FONT_ID, meta.tags[j]) + 16;
-      if (tagX + tagW > renderer.getScreenWidth() - margin) break;
-      renderer.drawRoundedRect(tagX, blockY, tagW, 20, 1, 6, true);
-      renderer.drawText(SMALL_FONT_ID, tagX + 8, blockY - 2, meta.tags[j]);
-      tagX += tagW + 8;
-    }
-    blockY += 28;
-
-    for (const auto& line : wrappedSummary[cacheSlot]) {
-      renderer.drawText(SMALL_FONT_ID, margin, blockY, line.c_str());
-      blockY += 20;
-    }
-    blockY += 10;
-
-    char chapBuf[16];
-    const uint16_t tot =
-        meta.totalChapters ? meta.totalChapters : (meta.isCompleted ? meta.chapterCount : 0);
-    if (tot > 0) {
-      snprintf(chapBuf, sizeof(chapBuf), "%u/%u", meta.chapterCount, tot);
-    } else {
-      snprintf(chapBuf, sizeof(chapBuf), "%u/?", meta.chapterCount);
-    }
-
-    char metaBuf[128];
-    if (meta.updatedDate[0] != '\0') {
-      sprintf(metaBuf, "Chapters: %s   Words: %lu   Updated: %s", chapBuf,
-              (unsigned long)meta.wordCount, meta.updatedDate);
-    } else {
-      sprintf(metaBuf, "Chapters: %s   Words: %lu", chapBuf,
-              (unsigned long)meta.wordCount);
-    }
-    renderer.drawText(SMALL_FONT_ID, margin, blockY, metaBuf);
-  }
-}
-
-void Ao3EndOfBookSeriesActivity::drawAo3Square(RenderLock& lock, int x, int y, int s,
-                                               char rating, char warning, bool completed,
-                                               BookStatus status) {
-  const int h = s / 2;
-  renderSymbol(x + 1, y + 1, h - 1, rating, true, false, false, false, -1);
-  renderStatusSymbol(x + h + 1, y + 1, h - 1, status, false, true, false, false, -1);
-  renderWarningSymbol(x + 1, y + h + 1, h - 1, warning, false, false, true, false, -2);
-  renderCompletionSymbol(x + h + 1, y + h + 1, h - 1, completed, false, false, false, true, -2);
-  renderer.drawRoundedRect(x, y, s, s, 1, 6, true);
-  renderer.drawLine(x + 1, y + h, x + s - 1, y + h);
-  renderer.drawLine(x + h, y + 1, x + h, y + s - 1);
-}
-
-void Ao3EndOfBookSeriesActivity::renderSymbol(int x, int y, int s, char c,
-                                              bool tl, bool tr, bool bl, bool br, int yOffset) {
-  Color bg = White;
-  if (c == 'T') bg = LightGray;
-  if (c == 'M') bg = DarkGray;
-  if (c == 'E') bg = Black;
-  if (bg != White) renderer.fillRoundedRect(x, y, s, s, 6, tl, tr, bl, br, bg);
-  char buf[2] = {c, 0};
-  if (c == '-' || c == 0) buf[0] = '-';
-  const int tw = renderer.getTextWidth(UI_10_FONT_ID, buf);
-  const int th = renderer.getTextHeight(UI_10_FONT_ID);
-  renderer.drawText(UI_10_FONT_ID, x + (s - tw) / 2, y + (s - th) / 2 + yOffset,
-                    buf, (bg == DarkGray || bg == Black) ? false : true);
-}
-
-void Ao3EndOfBookSeriesActivity::renderStatusSymbol(int x, int y, int s, BookStatus status,
-                                                    bool tl, bool tr, bool bl, bool br, int yOffset) {
-  if (status == BookStatus::WAITING_FOR_CHAPTER || status == BookStatus::NEW_CHAPTER_AVAILABLE) {
-    int triW = s / 2;
-    int triH = s / 2;
-    int triX = x + (s - triW) / 2;
-    int triY = y + (s - triH) / 2 + yOffset;
-    int xPts[] = { triX + triW / 2, triX, triX + triW };
-    int yPts[] = { triY, triY + triH, triY + triH };
-    renderer.fillPolygon(xPts, yPts, 3, Black);
-    if (status == BookStatus::NEW_CHAPTER_AVAILABLE) {
-      renderer.fillRoundedRect(x + s - 6, y - 3, 11, 10, 4, true, true, true, true, Black);
-    }
-    return;
-  }
-  const char* txt = "-";
-  Color bg = White;
-  if (status == BookStatus::READING)  { bg = LightGray; txt = "R"; }
-  if (status == BookStatus::FINISHED) { bg = Black;     txt = "F"; }
-  if (bg != White) renderer.fillRoundedRect(x, y, s, s, 6, tl, tr, bl, br, bg);
-  const int tw = renderer.getTextWidth(UI_10_FONT_ID, txt);
-  const int th = renderer.getTextHeight(UI_10_FONT_ID);
-  renderer.drawText(UI_10_FONT_ID, x + (s - tw) / 2, y + (s - th) / 2 + yOffset,
-                    txt, (bg == Black) ? false : true);
-}
-
-void Ao3EndOfBookSeriesActivity::renderWarningSymbol(int x, int y, int s, char warning,
-                                                     bool tl, bool tr, bool bl, bool br, int yOffset) {
-  Color bg = White;
-  const char* txt = "-";
-  if (warning == 'B') { bg = DarkGray; txt = "!?"; }
-  if (warning == '!') { bg = Black;    txt = "!"; }
-  if (bg != White) renderer.fillRoundedRect(x, y, s, s, 6, tl, tr, bl, br, bg);
-  const int tw = renderer.getTextWidth(UI_10_FONT_ID, txt);
-  const int th = renderer.getTextHeight(UI_10_FONT_ID);
-  renderer.drawText(UI_10_FONT_ID, x + (s - tw) / 2, y + (s - th) / 2 + yOffset,
-                    txt, (bg == DarkGray || bg == Black) ? false : true);
-}
-
-void Ao3EndOfBookSeriesActivity::renderCompletionSymbol(int x, int y, int s, bool completed,
-                                                        bool tl, bool tr, bool bl, bool br, int yOffset) {
-  const Color bg = completed ? LightGray : Black;
-  renderer.fillRoundedRect(x, y, s, s, 6, tl, tr, bl, br, bg);
-  if (completed) {
-    for (int dy = 0; dy < 4; dy++) {
-      renderer.drawLine(x + 8,  y + 14 + yOffset + dy, x + 12, y + 18 + yOffset + dy);
-      renderer.drawLine(x + 12, y + 18 + yOffset + dy, x + 19, y + 11 + yOffset + dy);
-    }
-  } else {
-    renderer.drawLine(x + 7, y + 8  + yOffset, x + 18, y + 18 + yOffset, 4, false);
-    renderer.drawLine(x + 7, y + 18 + yOffset, x + 18, y + 8  + yOffset, 4, false);
-  }
 }
