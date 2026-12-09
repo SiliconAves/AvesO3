@@ -170,13 +170,13 @@ class Ao3FilterPanel {
   };
   static constexpr PanelRow kTouchRows[kRowCount] = {
       {21, 52},   // kRowSearch
-      {143, 45},  // kRowFandom
-      {195, 45},  // kRowRelationship
-      {247, 45},  // kRowRatingStatus
-      {299, 45},  // kRowSavedSearches
-      {379, 45},  // kRowSortBy
-      {431, 45},  // kRowOrder
-      {503, 47},  // kRowConfirm
+      {142, 44},  // kRowFandom
+      {194, 44},  // kRowRelationship
+      {246, 44},  // kRowRatingStatus
+      {298, 44},  // kRowSavedSearches
+      {376, 44},  // kRowSortBy
+      {428, 44},  // kRowOrder
+      {500, 47},  // kRowConfirm
   };
 
   const PanelRow& rowSpec(int row) const {
@@ -185,7 +185,7 @@ class Ao3FilterPanel {
 
   int overlayHeight() const {
     const auto& confirm = rowSpec(kRowConfirm);
-    return confirm.y + confirm.h + (mappedInput_.hasTouch() ? 45 : 34);
+    return confirm.y + confirm.h + (mappedInput_.hasTouch() ? 26 : 34);
   }
 
   static void chipRect(int index, int screenWidth, int& x, int& w) {

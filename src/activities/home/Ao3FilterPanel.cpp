@@ -1114,7 +1114,7 @@ void Ao3FilterPanel::buildOverlayScreen(UiAppHost::UiScreen& screen) {
   }
 
   // Ubuntu 12pt Bold Header "Sort & Filter"
-  const int headerY = startY + (isTouch ? 97 : 74);
+  const int headerY = startY + (isTouch ? 96 : 74);
   target.text(makeRect(margin + 12, headerY, screenWidth - 2 * margin - 24,
                        target.lineHeight(fui::GfxRendererTarget::FONT_TITLE)),
               "Sort & Filter", titleBoldStyle);
