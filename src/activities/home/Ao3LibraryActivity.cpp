@@ -412,12 +412,15 @@ void Ao3LibraryActivity::loop() {
       // Horizontal span mirrors renderEntry: textX - 8 .. screenWidth - 15, where
       // textX = 20 + 56 + 15; band height = selectionHeight (56) + 6.
       auto entryAt = [&](const int x, const int y) -> int {
-        const int bandTop = contentStartPx_ - 3;
-        if (entrySlotPx_ <= 0 || x < 20 + 56 + 15 - 8 || x >= sw - 15 || y < bandTop) return -1;
-        const int row = (y - bandTop) / entrySlotPx_;
-        if (row > 2 || (y - bandTop) % entrySlotPx_ >= 56 + 6) return -1;
-        const int idx = (static_cast<int>(selectorIndex) / 3) * 3 + row;
-        return idx < static_cast<int>(viewEntries.size()) ? idx : -1;
+        if (entrySlotPx_ <= 0 || x < 20 + 56 + 15 - 8 || x >= sw - 15) return -1;
+        for (int row = 0; row < 3; ++row) {
+          const int bandTop = entryTopPx_[row] - 3;
+          if (y >= bandTop && y < bandTop + 56 + 6) {
+            const int idx = (static_cast<int>(selectorIndex) / 3) * 3 + row;
+            return idx < static_cast<int>(viewEntries.size()) ? idx : -1;
+          }
+        }
+        return -1;
       };
 
       if (mappedInput.wasScreenTapped(tx, ty)) {
@@ -779,27 +782,37 @@ void Ao3LibraryActivity::renderLibrary(RenderLock& lock) {
     const int endIdx = std::min(startIdx + 3, static_cast<int>(viewEntries.size()));
 
     const auto& metrics = UITheme::getInstance().getMetrics();
-    const int topPad = 18;
 
-    const int contentEnd = renderer.getScreenHeight() - metrics.buttonHintsHeight;
-    const int entrySlot = (contentEnd - (42 + topPad)) / 3;
-    const int contentStart = 48 + topPad;
-    entrySlotPx_ = entrySlot;  // recorded for touch hit-testing in loop()
-    contentStartPx_ = contentStart;
+    const int contentTop = 48;
+    const int bottomReserve =
+        (metrics.buttonHintsHeight > 0) ? metrics.buttonHintsHeight : kBottomArrowRaise;
+    const int contentEnd = renderer.getScreenHeight() - bottomReserve;
+    const int entrySlot = (contentEnd - contentTop) / 3;
 
     const int currentPage = static_cast<int>(selectorIndex) / 3;
     if (currentPage != cachedPage) {
       loadPageCache(currentPage);
     }
 
-    int y = contentStart;
+    const int smallLineH = renderer.getLineHeight(SMALL_FONT_ID);
+    const int pillH = renderer.getTextHeight(SMALL_FONT_ID) + 3;
+    // Full card height: 56px header + 12px gap + (pillH + 8) tags + 3*20px summary + 10px gap + metadata line
+    const int fullCardH = 56 + 12 + (pillH + 8) + 60 + 10 + smallLineH;
+    const int slotPadY = std::max(6, (entrySlot - fullCardH) / 2);
+
+    entrySlotPx_ = entrySlot;  // recorded for touch hit-testing in loop()
+
     for (int i = startIdx; i < endIdx; i++) {
+      const int slot = i - startIdx;
+      const int slotTop = contentTop + slot * entrySlot;
+      const int y = slotTop + slotPadY;
+      entryTopPx_[slot] = y;
       const bool selected = (i == static_cast<int>(selectorIndex)) &&
                             (screenState == ScreenState::LIBRARY) && !filterPanel.isOpen();
-      renderEntry(lock, y, viewEntries[i], i - startIdx, selected);
-      y += entrySlot;
+      renderEntry(lock, y, viewEntries[i], slot, selected);
       if (i < endIdx - 1) {
-        renderer.drawLine(15, y - topPad, renderer.getScreenWidth() - 15, y - topPad);
+        const int divY = slotTop + entrySlot;
+        renderer.drawLine(15, divY, renderer.getScreenWidth() - 15, divY);
       }
     }
   }
@@ -958,10 +971,18 @@ void Ao3LibraryActivity::renderEntry(RenderLock& lock, int y, const ViewEntry& v
   truncateToFit(title, UI_12_FONT_ID, EpdFontFamily::BOLD);
   truncateToFit(authorText, UI_10_FONT_ID, EpdFontFamily::REGULAR);
 
-  renderer.drawText(UI_12_FONT_ID, textX, y + 6, title.c_str(), true, EpdFontFamily::BOLD);
-  renderer.drawText(UI_10_FONT_ID, textX, y + 32, authorText.c_str());
+  const int titleH = renderer.getTextHeight(UI_12_FONT_ID);
+  const int authorH = renderer.getTextHeight(UI_10_FONT_ID);
+  const int headerGap = 4;
+  const int headerTop = y + std::max(0, (selectionHeight - (titleH + headerGap + authorH)) / 2);
+
+  renderer.drawText(UI_12_FONT_ID, textX, headerTop, title.c_str(), true, EpdFontFamily::BOLD);
+  renderer.drawText(UI_10_FONT_ID, textX, headerTop + titleH + headerGap, authorText.c_str());
 
   if (metaLoaded) {
+    const int pillH = renderer.getTextHeight(SMALL_FONT_ID) + 3;
+    const int pillTextOffsetY = (pillH - renderer.getLineHeight(SMALL_FONT_ID)) / 2 - 1;
+    const int pillRadius = std::min(6, pillH / 2);
     int blockY = y + selectionHeight + 12;
 
     // Tags
@@ -970,11 +991,11 @@ void Ao3LibraryActivity::renderEntry(RenderLock& lock, int y, const ViewEntry& v
       if (meta.tags[j][0] == 0) break;
       const int tagW = renderer.getTextWidth(SMALL_FONT_ID, meta.tags[j]) + 16;
       if (tagX + tagW > renderer.getScreenWidth() - margin) break;
-      renderer.drawRoundedRect(tagX, blockY, tagW, 20, 1, 6, true);
-      renderer.drawText(SMALL_FONT_ID, tagX + 8, blockY - 2, meta.tags[j]);
+      renderer.drawRoundedRect(tagX, blockY, tagW, pillH, 1, pillRadius, true);
+      renderer.drawText(SMALL_FONT_ID, tagX + 8, blockY + pillTextOffsetY, meta.tags[j]);
       tagX += tagW + 8;
     }
-    blockY += 28;
+    blockY += pillH + 8;
 
     for (const auto& line : wrappedSummary[cacheSlot]) {
       renderer.drawText(SMALL_FONT_ID, margin, blockY, line.c_str());

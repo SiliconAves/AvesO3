@@ -62,7 +62,7 @@ class Ao3LibraryActivity final : public Activity {
   // Geometry of the visible entries, recorded by renderLibrary() so the touch
   // hit-test in loop() always matches what was drawn.
   int entrySlotPx_ = 0;
-  int contentStartPx_ = 0;
+  int entryTopPx_[3] = {0, 0, 0};
 
   // Library settings / filter mode config
   FilterMode filterMode = FilterMode::AUTOMATIC;
