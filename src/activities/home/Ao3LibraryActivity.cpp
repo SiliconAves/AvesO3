@@ -408,11 +408,10 @@ void Ao3LibraryActivity::loop() {
         return;
       }
 
-      // Title+author band of each visible entry (the dithered selection area), or -1.
-      // Horizontal span mirrors renderEntry: textX - 8 .. screenWidth - 15, where
-      // textX = 20 + 56 + 15; band height = selectionHeight (56) + 6.
+      // Header row of each visible entry (AO3 square + dithered selection band), or -1.
+      // Horizontal span: margin (20) .. screenWidth - 15; band height = 56 + 6.
       auto entryAt = [&](const int x, const int y) -> int {
-        if (entrySlotPx_ <= 0 || x < 20 + 56 + 15 - 8 || x >= sw - 15) return -1;
+        if (entrySlotPx_ <= 0 || x < 20 || x >= sw - 15) return -1;
         for (int row = 0; row < 3; ++row) {
           const int bandTop = entryTopPx_[row] - 3;
           if (y >= bandTop && y < bandTop + 56 + 6) {
@@ -433,8 +432,8 @@ void Ao3LibraryActivity::loop() {
           return;
         }
 
-        // Tapping anywhere in the bottom 56px band opens the manage panel
-        if (ty >= renderer.getScreenHeight() - 56) {
+        // Tapping anywhere in the 48px Bottom Manage bar opens the manage panel
+        if (ty >= renderer.getScreenHeight() - 48) {
           screenState = ScreenState::MANAGE_PANEL;
           managePanelRowIndex = 0;
           requestUpdate(true);
@@ -784,8 +783,9 @@ void Ao3LibraryActivity::renderLibrary(RenderLock& lock) {
     const auto& metrics = UITheme::getInstance().getMetrics();
 
     const int contentTop = 48;
-    const int bottomReserve =
-        (metrics.buttonHintsHeight > 0) ? metrics.buttonHintsHeight : kBottomArrowRaise;
+    const int bottomReserve = (metrics.buttonHintsHeight > 0)
+                                  ? metrics.buttonHintsHeight
+                                  : (mappedInput.hasTouch() ? 48 : kBottomArrowRaise);
     const int contentEnd = renderer.getScreenHeight() - bottomReserve;
     const int entrySlot = (contentEnd - contentTop) / 3;
 
@@ -825,17 +825,39 @@ void Ao3LibraryActivity::renderLibrary(RenderLock& lock) {
                                                   tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
-  // Triangle indicator: Show 'Up' triangle when Manage Panel is closed
+  // Bottom Manage bar (touch) or 'Up' triangle indicator (buttons) when Manage Panel is closed
   if (screenState != ScreenState::MANAGE_PANEL) {
     const auto& metrics = UITheme::getInstance().getMetrics();
-    const int tx = renderer.getScreenWidth() - 26;
-    const int hintsY = bottomArrowBaseY(renderer.getScreenHeight(), metrics.buttonHintsHeight);
-    const int ty = hintsY + metrics.buttonHintsHeight / 2;
+    if (mappedInput.hasTouch()) {
+      const int barH = 48;
+      const int barTop = renderer.getScreenHeight() - barH;
+      renderer.drawLine(0, barTop, renderer.getScreenWidth() - 1, barTop);
 
-    // ▲ pointing up
-    const int xPts[] = {tx + 6, tx, tx + 12};
-    const int yPts[] = {ty - 5, ty + 5, ty + 5};
-    renderer.fillPolygon(xPts, yPts, 3, Black);
+      const char* touchManageLabel = "Manage";
+      const int textW = renderer.getTextWidth(SMALL_FONT_ID, touchManageLabel);
+      const int triW = 12;
+      const int gap = 10;
+      const int totalW = textW + gap + triW;
+      const int startX = (renderer.getScreenWidth() - totalW) / 2;
+      const int centerY = barTop + barH / 2;
+
+      const int labelY = centerY - renderer.getLineHeight(SMALL_FONT_ID) / 2;
+      renderer.drawText(SMALL_FONT_ID, startX, labelY, touchManageLabel);
+
+      const int tx = startX + textW + gap;
+      const int xPts[] = {tx + 6, tx, tx + 12};
+      const int yPts[] = {centerY - 5, centerY + 5, centerY + 5};
+      renderer.fillPolygon(xPts, yPts, 3, Black);
+    } else {
+      const int tx = renderer.getScreenWidth() - 26;
+      const int hintsY = bottomArrowBaseY(renderer.getScreenHeight(), metrics.buttonHintsHeight);
+      const int ty = hintsY + metrics.buttonHintsHeight / 2;
+
+      // ▲ pointing up
+      const int xPts[] = {tx + 6, tx, tx + 12};
+      const int yPts[] = {ty - 5, ty + 5, ty + 5};
+      renderer.fillPolygon(xPts, yPts, 3, Black);
+    }
   }
 }
 
@@ -894,8 +916,8 @@ void Ao3LibraryActivity::renderManagePanel() {
       mappedInput.mapLabels(tr(STR_BACK), "Select", tr(STR_DIR_UP), tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
-  // Manage panel triangle indicator — in button hints bar, same X as header triangle
-  {
+  // Manage panel triangle indicator — in button hints bar on button devices, same X as header triangle
+  if (!mappedInput.hasTouch()) {
     const int tx = renderer.getScreenWidth() - 26;
     const int hintsY = bottomArrowBaseY(renderer.getScreenHeight(), metrics.buttonHintsHeight);
     const int ty = hintsY + metrics.buttonHintsHeight / 2;
