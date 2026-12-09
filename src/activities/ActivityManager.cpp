@@ -415,6 +415,10 @@ void ActivityManager::popActivity() {
 
 bool ActivityManager::preventAutoSleep() const { return currentActivity && currentActivity->preventAutoSleep(); }
 
+unsigned long ActivityManager::autoSleepTimeoutMs() const {
+  return currentActivity ? currentActivity->autoSleepTimeoutMs() : 0;
+}
+
 bool ActivityManager::blocksGlobalShortcuts() const {
   return currentActivity && currentActivity->blocksGlobalShortcuts();
 }

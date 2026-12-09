@@ -21,20 +21,22 @@ class KeyboardEntryActivity : public Activity {
   explicit KeyboardEntryActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                  std::string title = "Enter Text", std::string initialText = "",
                                  const size_t maxLength = 0, InputType inputType = InputType::Text,
-                                 const bool blockGlobalShortcuts = false)
+                                 const bool lockScreen = false)
       : Activity("KeyboardEntry", renderer, mappedInput),
         title(std::move(title)),
         text(std::move(initialText)),
         maxLength(maxLength),
         inputType(inputType),
-        blockGlobalShortcuts(blockGlobalShortcuts) {}
+        lockScreen(lockScreen) {}
 
   void onEnter() override;
   void onExit() override;
   void loop() override;
   void render(RenderLock&&) override;
-  bool blocksGlobalShortcuts() const override { return blockGlobalShortcuts; }
-  bool preventAutoSleep() override { return true; }
+  bool blocksGlobalShortcuts() const override { return lockScreen; }
+  // The X4 Pro wake lock sleeps again when left untouched; other entry screens never auto-sleep.
+  bool preventAutoSleep() override { return !isWakeLock(); }
+  unsigned long autoSleepTimeoutMs() const override { return isWakeLock() ? WAKE_LOCK_SLEEP_MS : 0; }
 
  private:
   std::string title;
@@ -42,7 +44,8 @@ class KeyboardEntryActivity : public Activity {
   size_t maxLength;
   InputType inputType;
   // Set by a PIN lock so the power-button shortcut cannot leave it.
-  bool blockGlobalShortcuts;
+  // The boot/wake PIN lock: refuses global shortcuts so it cannot be left without the PIN.
+  bool lockScreen;
   bool passwordVisible = false;
 
   ButtonNavigator buttonNavigator;
@@ -113,6 +116,11 @@ class KeyboardEntryActivity : public Activity {
   void onCancel();
   bool cursorPositionFromPoint(int x, int y, size_t& position) const;
   std::string displayTextForCurrentState() const;
+  // PIN entry on the X4 Pro: dots instead of a field, taller keys, no key highlight.
+  bool privatePinPad() const;
+  bool isWakeLock() const;
+  void renderPinPad(int inputStartY, int keysTop);
+  int renderTextField(int inputStartY, int lineHeight);
   // Advance of s[start, end) measured in place by temporarily null-terminating
   // at `end` — avoids a substr temporary per measurement.
   int measureRange(std::string& s, int start, int end) const;
@@ -141,6 +149,7 @@ class KeyboardEntryActivity : public Activity {
 
   freeink::ui::Rect keyboardRect() const;
 
+  static constexpr unsigned long WAKE_LOCK_SLEEP_MS = 10000;
   static constexpr uint16_t LONG_PRESS_MS = 500;
   static constexpr uint16_t DEL_LONG_PRESS_MS = 1500;
   static constexpr uint16_t TOUCH_LONG_PRESS_MS = 350;
