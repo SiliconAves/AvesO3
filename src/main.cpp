@@ -1065,7 +1065,8 @@ void loop() {
     return;
   }
 
-  const unsigned long sleepTimeoutMs = SETTINGS.getSleepTimeoutMs();
+  const unsigned long activityTimeoutMs = activityManager.autoSleepTimeoutMs();
+  const unsigned long sleepTimeoutMs = activityTimeoutMs > 0 ? activityTimeoutMs : SETTINGS.getSleepTimeoutMs();
   if (sleepTimeoutMs > 0 && millis() - lastActivityTime >= sleepTimeoutMs) {
     LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);
     enterDeepSleep(true);

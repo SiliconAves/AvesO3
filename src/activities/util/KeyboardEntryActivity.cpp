@@ -1,6 +1,7 @@
 #include "KeyboardEntryActivity.h"
 
 #include <BidiUtils.h>
+#include <BoardConfig.h>
 #include <HalGPIO.h>
 #include <I18n.h>
 
@@ -10,6 +11,7 @@
 #include "HapticFeedback.h"
 #include "KeyboardLayoutSet.h"
 #include "MappedInputManager.h"
+#include "components/HeaderBackTapTarget.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -28,6 +30,11 @@ int keyboardGap(const ThemeMetrics& metrics) { return std::max(metrics.keyboardK
 int keyboardKeysHeight(const ThemeMetrics& metrics, const int rows, const bool hasTouch) {
   const int keyHeight = hasTouch ? metrics.keyboardKeyHeight : BUTTON_KEY_HEIGHT;
   return rows * keyHeight + (rows > 1 ? (rows - 1) * keyboardGap(metrics) : 0) + KEYBOARD_PANEL_PADDING * 2;
+}
+
+// Top of the text field, or of the PIN pad's instruction line.
+int fieldTop(const ThemeMetrics& metrics) {
+  return metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing * 5 + metrics.keyboardVerticalOffset;
 }
 
 // ---------------------------------------------------------------------------
@@ -117,7 +124,7 @@ const fui::KeyboardKey PIN_ROW1[] = {UK("1", "1", '1'), UK("2", "2", '2'), UK("3
 const fui::KeyboardKey PIN_ROW2[] = {UK("4", "4", '4'), UK("5", "5", '5'), UK("6", "6", '6')};
 const fui::KeyboardKey PIN_ROW3[] = {UK("7", "7", '7'), UK("8", "8", '8'), UK("9", "9", '9')};
 const fui::KeyboardKey PIN_BOTTOM[] = {UKS("Del", fui::KeyKind::Delete, fui::QWERTY_KEY_BACKSPACE, 1),
-                                       UK("0", "0", '0'), UKS("OK", fui::KeyKind::Ok, fui::QWERTY_KEY_ENTER, 1)};                                            
+                                       UK("0", "0", '0'), UKS("OK", fui::KeyKind::Ok, fui::QWERTY_KEY_ENTER, 1)};
 
 #undef UK
 #undef UKA
@@ -455,8 +462,7 @@ bool KeyboardEntryActivity::cursorPositionFromPoint(const int x, const int y, si
   const Rect content = UITheme::getContentArea(renderer);
 
   const int lineHeight = renderer.getLineHeight(UI_12_FONT_ID);
-  const int inputStartY = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing +
-                          metrics.verticalSpacing * 4 + metrics.keyboardVerticalOffset;
+  const int inputStartY = fieldTop(metrics);
 
   int availableWidth = content.width;
   if (gpio.deviceIsX3()) {
@@ -539,6 +545,10 @@ bool KeyboardEntryActivity::cursorPositionFromPoint(const int x, const int y, si
   return false;
 }
 
+bool KeyboardEntryActivity::privatePinPad() const { return inputType == InputType::Pin && BoardConfig::isX4Pro(); }
+
+bool KeyboardEntryActivity::isWakeLock() const { return lockScreen && privatePinPad(); }
+
 fui::Rect KeyboardEntryActivity::keyboardRect() const {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const Rect content = UITheme::getContentArea(renderer);  // clear the bezel on rounded panels
@@ -557,7 +567,8 @@ void KeyboardEntryActivity::loop() {
   int ty = 0;
 
   size_t touchedCursorPos = 0;
-  if (mappedInput.wasScreenTapped(tx, ty) && cursorPositionFromPoint(tx, ty, touchedCursorPos)) {
+  // The private PIN pad shows dots, not a field with a cursor to place.
+  if (!privatePinPad() && mappedInput.wasScreenTapped(tx, ty) && cursorPositionFromPoint(tx, ty, touchedCursorPos)) {
     haptic_feedback::touchAction();
     cursorPos = std::min(touchedCursorPos, text.length());
     // The masked text field maps taps per byte; snap back to a boundary so
@@ -593,7 +604,8 @@ void KeyboardEntryActivity::loop() {
       }
       return;
     }
-    if (result.activeChanged) {
+    // The private PIN pad never lights up the touched key, so an onlooker cannot read the digits.
+    if (result.activeChanged && !privatePinPad()) {
       requestUpdate();
     }
     if (pressedDown || tapped) {
@@ -606,7 +618,8 @@ void KeyboardEntryActivity::loop() {
     upLongHandled = false;
   }
 
-  if (upHeld && !upLongHandled && mappedInput.isPressed(MappedInputManager::Button::Up) &&
+  // Cursor mode shows the character under the cursor, so the private PIN pad has none.
+  if (!privatePinPad() && upHeld && !upLongHandled && mappedInput.isPressed(MappedInputManager::Button::Up) &&
       mappedInput.getHeldTime() > LONG_PRESS_MS) {
     cursorMode = true;
     upLongHandled = true;
@@ -750,18 +763,41 @@ void KeyboardEntryActivity::loop() {
   }
 }
 
-void KeyboardEntryActivity::render(RenderLock&&) {
-  renderer.clearScreen();
+// The private PIN pad's instruction, then one outlined dot per digit, filled once typed: no
+// digits, no asterisks, and nothing that tells which keys were pressed. The wake lock has no
+// header, so its title leads the block, which is centered in the space above the keys.
+void KeyboardEntryActivity::renderPinPad(const int inputStartY, const int keysTop) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int lineHeight = renderer.getLineHeight(UI_12_FONT_ID);
+  const int smallLineHeight = renderer.getLineHeight(SMALL_FONT_ID);
+  int y = inputStartY;
+  if (isWakeLock()) {
+    const int blockHeight = lineHeight + metrics.verticalSpacing + smallLineHeight + lineHeight / 2 + lineHeight;
+    y = std::max(metrics.topPadding, (metrics.topPadding + keysTop - blockHeight) / 2);
+    renderer.drawCenteredText(UI_12_FONT_ID, y, title.c_str(), true, EpdFontFamily::BOLD);
+    y += lineHeight + metrics.verticalSpacing;
+  }
+  renderer.drawCenteredText(SMALL_FONT_ID, y, tr(STR_KB_HINT_PIN_NUMPAD), true);
+  y += smallLineHeight + lineHeight / 2;
 
-  const auto pageWidth = renderer.getScreenWidth();
+  const int diameter = lineHeight;
+  const int slots = maxLength > 0 ? static_cast<int>(maxLength) : 4;
+  const int filled = static_cast<int>(text.length());
+  int x = (renderer.getScreenWidth() - (2 * slots - 1) * diameter) / 2;
+  for (int i = 0; i < slots; i++, x += 2 * diameter) {
+    if (i < filled) {
+      renderer.fillRoundedRect(x, y, diameter, diameter, diameter / 2, Color::Black);
+    } else {
+      renderer.drawRoundedRect(x, y, diameter, diameter, 2, diameter / 2, true);
+    }
+  }
+}
+
+// The entry's text with its cursor, password toggle and edit hint; returns the height of the
+// text lines below the first.
+int KeyboardEntryActivity::renderTextField(const int inputStartY, const int lineHeight) {
   const Rect content = UITheme::getContentArea(renderer);  // bezel-safe content bounds
   const auto& metrics = UITheme::getInstance().getMetrics();
-
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, title.c_str());
-
-  const int lineHeight = renderer.getLineHeight(UI_12_FONT_ID);
-  const int inputStartY = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing +
-                          metrics.verticalSpacing * 4 + metrics.keyboardVerticalOffset;
   int inputHeight = 0;
 
   std::string displayText = displayTextForCurrentState();
@@ -930,10 +966,35 @@ void KeyboardEntryActivity::render(RenderLock&&) {
     }
   }
 
+  return inputHeight;
+}
+
+void KeyboardEntryActivity::render(RenderLock&&) {
+  renderer.clearScreen();
+
+  const auto pageWidth = renderer.getScreenWidth();
+  const auto& metrics = UITheme::getInstance().getMetrics();
+
+  if (isWakeLock()) {
+    HeaderBackTapTarget::clear();  // no header, so no back button to tap
+  } else {
+    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, title.c_str());
+  }
+
   const fui::Rect kbRect = keyboardRect();
   const int keysHeight = keyboardKeysHeight(metrics, currentLayout().rowCount, mappedInput.hasTouch());
   const fui::Rect keysRect{kbRect.x, static_cast<int16_t>(kbRect.y + (kbRect.height - keysHeight) / 2), kbRect.width,
                            static_cast<int16_t>(keysHeight)};
+
+  const int lineHeight = renderer.getLineHeight(UI_12_FONT_ID);
+  const int inputStartY = fieldTop(metrics);
+  int inputHeight = 0;
+  const bool pinPad = privatePinPad();
+  if (pinPad) {
+    renderPinPad(inputStartY, keysRect.y);
+  } else {
+    inputHeight = renderTextField(inputStartY, lineHeight);
+  }
 
   const int tipsLh = renderer.getLineHeight(SMALL_FONT_ID);
   const int underlineBottom = inputStartY + inputHeight + lineHeight + metrics.verticalSpacing + 4;
@@ -943,9 +1004,10 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   const int tipCount = cursorMode ? 1 : urlPanel ? 3 : symbols ? 2 : 3 + (inputType == InputType::Url ? 1 : 0);
   const int tipsHeight = (tipCount + 1) * tipsLh;
   // Reserve cursor instructions even for an empty field; passwords need a second row.
-  const int tipsTop = underlineBottom + (cursorMode ? (isPassword ? 2 : 1) * tipsLh : 0);
+  const int tipsTop = underlineBottom + (cursorMode ? (inputType == InputType::Password ? 2 : 1) * tipsLh : 0);
 
-  if (kbRect.y - tipsTop >= tipsHeight) {
+  // The private PIN pad's one instruction is drawn above its dots instead.
+  if (!pinPad && kbRect.y - tipsTop >= tipsHeight) {
     int y = tipsTop + (kbRect.y - tipsTop - tipsHeight) / 2;
     drawTip(tr(STR_KB_TIPS), y);
     y += tipsLh;
@@ -1013,14 +1075,15 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   props.modeLabel =
       (symbols || (inputType == InputType::Url && urlPanel)) ? tr(STR_KEY_MODE_ABC) : tr(STR_KEY_MODE_SYMBOLS);
   props.inputMask = static_cast<uint16_t>(fui::InputTouch | fui::InputLongPress);
-  props.selectedIndex = (cursorMode || mappedInput.hasTouch()) ? -1 : static_cast<int16_t>(selectedLogicalIndex());
+  props.selectedIndex =
+      (cursorMode || pinPad || mappedInput.hasTouch()) ? -1 : static_cast<int16_t>(selectedLogicalIndex());
   // The 12-column Arabic rows need the smaller font for wide isolated letters.
   props.labelText.font = layoutId == fui::KeyboardLayoutId::ArabicAr && !symbols ? fui::GfxRendererTarget::FONT_SMALL
                                                                                  : fui::GfxRendererTarget::FONT_BODY;
   props.altText.font = fui::GfxRendererTarget::FONT_SMALL;
   props.gap = props.rowGap = static_cast<int16_t>(keyboardGap(metrics));
   if (urlPanel) props.uniformKeyWidth = false;  // Shortcut rows stretch independently.
-  if (!mappedInput.hasTouch()) props.background = fui::Paint::none();
+  if (!mappedInput.hasTouch() || pinPad) props.background = fui::Paint::none();
   frame.target().fill(kbRect, props.background);
   const int bottomEdge =
       mappedInput.hasTouch() ? renderer.getScreenHeight() : renderer.getScreenHeight() - metrics.buttonHintsHeight;
