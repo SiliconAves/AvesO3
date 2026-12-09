@@ -190,6 +190,7 @@ void FileBrowserActivity::prewarmRowGlyphs(const int start) {
 }
 
 void FileBrowserActivity::onEnter() {
+  skipNextBackRelease = mappedInput.isPressed(MappedInputManager::Button::Back);
   UiListActivity::onEnter();
 
   // Map FONT_BODY (Index 1) to 10pt for the list items, safely mirroring Ao3LibrarySettingsActivity
@@ -434,6 +435,16 @@ void FileBrowserActivity::deleteSelected() {
 }
 
 bool FileBrowserActivity::handleCustomInput() {
+  if (skipNextBackRelease) {
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      skipNextBackRelease = false;
+      return true;
+    }
+    if (!mappedInput.isPressed(MappedInputManager::Button::Back)) {
+      skipNextBackRelease = false;
+    }
+  }
+
   // Long press BACK (1s+) goes to root folder (Books mode only).
   // In firmware-pick mode we keep navigation simple: short Back = up dir / cancel.
   if (mode == Mode::Books && mappedInput.wasReleased(MappedInputManager::Button::Back) &&

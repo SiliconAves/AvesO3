@@ -23,6 +23,7 @@ class FileBrowserActivity final : public UiListActivity {
   void deleteSelected();
 
   Mode mode = Mode::Books;
+  bool skipNextBackRelease = false;
 
   // Files state
   std::string basepath = "/";
