@@ -64,7 +64,7 @@ void PinLockActivity::launchKeyboard(const StrId title) {
   // power button could leave the lock from inside the keyboard.
   auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(
       renderer, mappedInput, I18N.get(title), "", PIN_LENGTH, InputType::Pin, mode == Mode::Unlock,
-      mode != Mode::Unlock ? I18N.get(StrId::STR_SET_CHANGE_PIN) : "");
+      mode != Mode::Unlock ? I18N.get(StrId::STR_PIN_LOCK) : "");
   if (!keyboard) {
     LOG_ERR("PIN", "OOM: PIN keyboard activity");
     keyboardLaunchFailed = true;

@@ -571,7 +571,8 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
 
 void SettingsActivity::promptForPin(const bool retry) {
   auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(
-      renderer, mappedInput, I18N.get(retry ? StrId::STR_INCORRECT_PIN : StrId::STR_ENTER_PIN), "", 4, InputType::Pin);
+      renderer, mappedInput, I18N.get(retry ? StrId::STR_INCORRECT_PIN : StrId::STR_ENTER_PIN), "", 4, InputType::Pin,
+      false, I18N.get(StrId::STR_PIN_LOCK));
   if (!keyboard) {
     LOG_ERR("SETTINGS", "OOM: PIN verification keyboard");
     return;
