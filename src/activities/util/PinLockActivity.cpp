@@ -31,10 +31,19 @@ PinLockActivity::PinLockActivity(GfxRenderer& renderer, MappedInputManager& mapp
       allowFastInitialReaderRefresh(allowFastInitialReaderRefresh),
       rebootedFromPanic(rebootedFromPanic) {}
 
+StrId PinLockActivity::titleForStage() const {
+  switch (stage) {
+    case Stage::VerifyCurrent: return StrId::STR_ENTER_CURRENT_PIN;
+    case Stage::EnterNew:      return StrId::STR_SET_NEW_PIN;
+    case Stage::ConfirmNew:    return StrId::STR_CONFIRM_PIN;
+    case Stage::Unlock:        return StrId::STR_ENTER_PIN;
+  }
+  return StrId::STR_ENTER_PIN;
+}
+
 void PinLockActivity::onEnter() {
   Activity::onEnter();
-  const bool choosingNewPin = mode != Mode::Unlock && stage != Stage::VerifyCurrent;
-  launchKeyboard(choosingNewPin ? StrId::STR_SET_PIN_PROMPT : StrId::STR_ENTER_PIN);
+  launchKeyboard(titleForStage());
 }
 
 void PinLockActivity::loop() {
@@ -54,8 +63,9 @@ void PinLockActivity::launchKeyboard(const StrId title) {
   keyboardLaunchFailed = false;
   // While locking, the keyboard must also refuse global shortcuts, or the
   // power button could leave the lock from inside the keyboard.
-  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, I18N.get(title), "", PIN_LENGTH,
-                                                           InputType::Pin, mode == Mode::Unlock);
+  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(
+      renderer, mappedInput, I18N.get(title), "", PIN_LENGTH, InputType::Pin, mode == Mode::Unlock,
+      mode == Mode::Setup ? I18N.get(StrId::STR_SET_CHANGE_PIN) : "");
   if (!keyboard) {
     LOG_ERR("PIN", "OOM: PIN keyboard activity");
     keyboardLaunchFailed = true;
@@ -87,7 +97,7 @@ void PinLockActivity::onKeyboardResult(const ActivityResult& result) {
     case Stage::VerifyCurrent:
       if (entry->text == SETTINGS.parentalPin) {
         stage = Stage::EnterNew;
-        launchKeyboard(StrId::STR_SET_PIN_PROMPT);
+        launchKeyboard(titleForStage());
       } else {
         launchKeyboard(StrId::STR_INCORRECT_PIN);
       }
@@ -100,7 +110,7 @@ void PinLockActivity::onKeyboardResult(const ActivityResult& result) {
       }
       newPin = entry->text;
       stage = Stage::ConfirmNew;
-      launchKeyboard(StrId::STR_CONFIRM_PIN);
+      launchKeyboard(titleForStage());
       return;
 
     case Stage::ConfirmNew:

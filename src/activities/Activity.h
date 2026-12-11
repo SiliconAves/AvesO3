@@ -45,8 +45,6 @@ class Activity {
 
   virtual bool skipLoopDelay() { return false; }
   virtual bool preventAutoSleep() { return false; }
-  // Replaces the user's auto-sleep timeout while this activity is on top; 0 keeps the setting.
-  virtual unsigned long autoSleepTimeoutMs() const { return 0; }
   // True while the activity must not be left through global shortcuts (e.g. the
   // power-button AO3 Receive shortcut), such as an active PIN lock.
   virtual bool blocksGlobalShortcuts() const { return false; }

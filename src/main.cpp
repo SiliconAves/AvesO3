@@ -494,7 +494,10 @@ static bool holdSleepWhileUsbPowered() {
 // Enter deep sleep mode
 void enterDeepSleep(bool fromTimeout = false) {
   HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
-  APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
+  // Sleeping from the PIN lock is not a new sleep context; keep what the pre-lock sleep recorded.
+  if (!activityManager.blocksGlobalShortcuts()) {
+    APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
+  }
 
   // Sleep may end in a power-off (battery death, latch); persist the clock
   // floor now so a later cold boot resumes from it.
@@ -1065,8 +1068,7 @@ void loop() {
     return;
   }
 
-  const unsigned long activityTimeoutMs = activityManager.autoSleepTimeoutMs();
-  const unsigned long sleepTimeoutMs = activityTimeoutMs > 0 ? activityTimeoutMs : SETTINGS.getSleepTimeoutMs();
+  const unsigned long sleepTimeoutMs = SETTINGS.getSleepTimeoutMs();
   if (sleepTimeoutMs > 0 && millis() - lastActivityTime >= sleepTimeoutMs) {
     LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);
     enterDeepSleep(true);

@@ -28,6 +28,7 @@ class PinLockActivity final : public Activity {
   enum class Stage { VerifyCurrent, EnterNew, ConfirmNew, Unlock };
 
   void launchKeyboard(StrId title);
+  StrId titleForStage() const;
   void onKeyboardResult(const ActivityResult& result);
   void continueAfterUnlock();
 

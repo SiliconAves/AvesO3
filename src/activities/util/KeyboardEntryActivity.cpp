@@ -1,7 +1,6 @@
 #include "KeyboardEntryActivity.h"
 
 #include <BidiUtils.h>
-#include <BoardConfig.h>
 #include <HalGPIO.h>
 #include <I18n.h>
 
@@ -545,7 +544,7 @@ bool KeyboardEntryActivity::cursorPositionFromPoint(const int x, const int y, si
   return false;
 }
 
-bool KeyboardEntryActivity::privatePinPad() const { return inputType == InputType::Pin && BoardConfig::isX4Pro(); }
+bool KeyboardEntryActivity::privatePinPad() const { return inputType == InputType::Pin; }
 
 bool KeyboardEntryActivity::isWakeLock() const { return lockScreen && privatePinPad(); }
 
@@ -772,16 +771,16 @@ void KeyboardEntryActivity::renderPinPad(const int inputStartY, const int keysTo
   const int smallLineHeight = renderer.getLineHeight(SMALL_FONT_ID);
   int y = inputStartY;
   if (isWakeLock()) {
+    // No header: center the block (title, gap, dots) in the space above the keys.
     const int blockHeight = lineHeight + metrics.verticalSpacing + smallLineHeight + lineHeight / 2 + lineHeight;
     y = std::max(metrics.topPadding, (metrics.topPadding + keysTop - blockHeight) / 2);
-    renderer.drawCenteredText(UI_12_FONT_ID, y, title.c_str(), true, EpdFontFamily::BOLD);
-    y += lineHeight + metrics.verticalSpacing;
   }
-  renderer.drawCenteredText(SMALL_FONT_ID, y, tr(STR_KB_HINT_PIN_NUMPAD), true);
-  y += smallLineHeight + lineHeight / 2;
+  renderer.drawCenteredText(UI_12_FONT_ID, y, title.c_str(), true, EpdFontFamily::BOLD);
+  // The old hint line's slot is kept so the dots stay where they were.
+  y += lineHeight + metrics.verticalSpacing + smallLineHeight + lineHeight / 2;
 
-  const int diameter = lineHeight;
   const int slots = maxLength > 0 ? static_cast<int>(maxLength) : 4;
+  const int diameter = std::min(lineHeight, renderer.getScreenWidth() / (2 * slots));
   const int filled = static_cast<int>(text.length());
   int x = (renderer.getScreenWidth() - (2 * slots - 1) * diameter) / 2;
   for (int i = 0; i < slots; i++, x += 2 * diameter) {
@@ -977,9 +976,10 @@ void KeyboardEntryActivity::render(RenderLock&&) {
 
   if (isWakeLock()) {
     HeaderBackTapTarget::clear();  // no header, so no back button to tap
-  } else {
-    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, title.c_str());
-  }
+    } else {
+    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight},
+                   (headerTitle.empty() ? title : headerTitle).c_str());
+    }
 
   const fui::Rect kbRect = keyboardRect();
   const int keysHeight = keyboardKeysHeight(metrics, currentLayout().rowCount, mappedInput.hasTouch());
@@ -1027,9 +1027,6 @@ void KeyboardEntryActivity::render(RenderLock&&) {
       if (!text.empty()) {
         drawTip(tr(STR_KB_HINT_CLEAR_TEXT), y);
       }
-    } else if (inputType == InputType::Pin) {
-      drawTip(tr(STR_KB_HINT_PIN_NUMPAD), y);
-      y += tipsLh;
     } else {
       const char* altCharTip;
       if (inputType == InputType::Url) {
@@ -1076,7 +1073,7 @@ void KeyboardEntryActivity::render(RenderLock&&) {
       (symbols || (inputType == InputType::Url && urlPanel)) ? tr(STR_KEY_MODE_ABC) : tr(STR_KEY_MODE_SYMBOLS);
   props.inputMask = static_cast<uint16_t>(fui::InputTouch | fui::InputLongPress);
   props.selectedIndex =
-      (cursorMode || pinPad || mappedInput.hasTouch()) ? -1 : static_cast<int16_t>(selectedLogicalIndex());
+      (cursorMode || (pinPad && mappedInput.hasTouch())) ? -1 : static_cast<int16_t>(selectedLogicalIndex());
   // The 12-column Arabic rows need the smaller font for wide isolated letters.
   props.labelText.font = layoutId == fui::KeyboardLayoutId::ArabicAr && !symbols ? fui::GfxRendererTarget::FONT_SMALL
                                                                                  : fui::GfxRendererTarget::FONT_BODY;

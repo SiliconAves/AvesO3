@@ -111,7 +111,6 @@ class ActivityManager {
   void popActivity();
 
   bool preventAutoSleep() const;
-  unsigned long autoSleepTimeoutMs() const;
   bool blocksGlobalShortcuts() const;
   bool requiresExclusiveStorageLoop() const;
   bool isReaderActivity() const;

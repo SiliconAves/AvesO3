@@ -20,32 +20,33 @@ class KeyboardEntryActivity : public Activity {
  public:
   explicit KeyboardEntryActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                  std::string title = "Enter Text", std::string initialText = "",
-                                 const size_t maxLength = 0, InputType inputType = InputType::Text,
-                                 const bool lockScreen = false)
+                                  const size_t maxLength = 0, InputType inputType = InputType::Text,
+                                 const bool lockScreen = false, std::string headerTitle = "")
       : Activity("KeyboardEntry", renderer, mappedInput),
         title(std::move(title)),
         text(std::move(initialText)),
         maxLength(maxLength),
         inputType(inputType),
-        lockScreen(lockScreen) {}
+        lockScreen(lockScreen),
+        headerTitle(std::move(headerTitle)) {}
 
   void onEnter() override;
   void onExit() override;
   void loop() override;
   void render(RenderLock&&) override;
   bool blocksGlobalShortcuts() const override { return lockScreen; }
-  // The X4 Pro wake lock sleeps again when left untouched; other entry screens never auto-sleep.
-  bool preventAutoSleep() override { return !isWakeLock(); }
-  unsigned long autoSleepTimeoutMs() const override { return isWakeLock() ? WAKE_LOCK_SLEEP_MS : 0; }
+  // The wake lock sleeps again when left untouched; other entry screens never auto-sleep.
+  bool preventAutoSleep() override { return !lockScreen; }
 
  private:
   std::string title;
   std::string text;
   size_t maxLength;
   InputType inputType;
-  // Set by a PIN lock so the power-button shortcut cannot leave it.
   // The boot/wake PIN lock: refuses global shortcuts so it cannot be left without the PIN.
   bool lockScreen;
+  // Fixed header text. Empty = the header shows `title`. PINs draw `title` in the body instead.
+  std::string headerTitle;
   bool passwordVisible = false;
 
   ButtonNavigator buttonNavigator;
@@ -116,7 +117,7 @@ class KeyboardEntryActivity : public Activity {
   void onCancel();
   bool cursorPositionFromPoint(int x, int y, size_t& position) const;
   std::string displayTextForCurrentState() const;
-  // PIN entry on the X4 Pro: dots instead of a field, taller keys, no key highlight.
+  // PIN entry: bold title and dots instead of a field, no key highlight on touch.
   bool privatePinPad() const;
   bool isWakeLock() const;
   void renderPinPad(int inputStartY, int keysTop);
@@ -149,7 +150,6 @@ class KeyboardEntryActivity : public Activity {
 
   freeink::ui::Rect keyboardRect() const;
 
-  static constexpr unsigned long WAKE_LOCK_SLEEP_MS = 10000;
   static constexpr uint16_t LONG_PRESS_MS = 500;
   static constexpr uint16_t DEL_LONG_PRESS_MS = 1500;
   static constexpr uint16_t TOUCH_LONG_PRESS_MS = 350;
