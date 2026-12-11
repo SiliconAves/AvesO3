@@ -32,6 +32,9 @@ int keyboardKeysHeight(const ThemeMetrics& metrics, const int rows, const bool h
 }
 
 // Top of the text field, or of the PIN pad's instruction line.
+// The PIN dots sit this much closer to the title than the old hint-line spacing.
+constexpr int PIN_DOTS_PULL_UP = 10;
+
 int fieldTop(const ThemeMetrics& metrics) {
   return metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing * 5 + metrics.keyboardVerticalOffset;
 }
@@ -772,12 +775,13 @@ void KeyboardEntryActivity::renderPinPad(const int inputStartY, const int keysTo
   int y = inputStartY;
   if (isWakeLock()) {
     // No header: center the block (title, gap, dots) in the space above the keys.
-    const int blockHeight = lineHeight + metrics.verticalSpacing + smallLineHeight + lineHeight / 2 + lineHeight;
+    const int blockHeight =
+      lineHeight + metrics.verticalSpacing + smallLineHeight + lineHeight / 2 + lineHeight - PIN_DOTS_PULL_UP;
     y = std::max(metrics.topPadding, (metrics.topPadding + keysTop - blockHeight) / 2);
   }
   renderer.drawCenteredText(UI_12_FONT_ID, y, title.c_str(), true, EpdFontFamily::BOLD);
   // The old hint line's slot is kept so the dots stay where they were.
-  y += lineHeight + metrics.verticalSpacing + smallLineHeight + lineHeight / 2;
+  y += lineHeight + metrics.verticalSpacing + smallLineHeight + lineHeight / 2 - PIN_DOTS_PULL_UP;
 
   const int slots = maxLength > 0 ? static_cast<int>(maxLength) : 4;
   const int diameter = std::min(lineHeight, renderer.getScreenWidth() / (2 * slots));

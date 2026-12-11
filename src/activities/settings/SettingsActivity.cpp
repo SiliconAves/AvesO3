@@ -152,7 +152,10 @@ void SettingsActivity::rebuildSettings() {
   if (section == SettingsSection::General) {
     settings.push_back(
         SettingInfo::Toggle(StrId::STR_PIN_LOCK, &CrossPointSettings::pinLockEnabled, nullptr, StrId::STR_CAT_SYSTEM));
-    addAction(SettingsSection::General, StrId::STR_SET_CHANGE_PIN, SettingAction::SetChangePin);
+    // Changing the PIN only makes sense while the lock is on.
+    if (SETTINGS.pinLockEnabled) {
+      addAction(SettingsSection::General, StrId::STR_SET_CHANGE_PIN, SettingAction::SetChangePin);
+    }
   }
   rebuildRowItems();
 }
@@ -264,11 +267,12 @@ void SettingsActivity::toggleSelectedSetting() {
     return;
   }
 
-  // The PIN lock toggle is gated: enabling with no PIN runs PIN setup, any
-  // other change needs the current PIN first.
+  // Turning the lock on always chooses a new PIN (the old one was already required to turn it
+  // off). PinLockActivity only sets pinLockEnabled once the new PIN is confirmed, so
+  // cancelling leaves the lock off. Turning it off still needs the current PIN.
   if (setting.type == SettingType::TOGGLE && setting.valuePtr == &CrossPointSettings::pinLockEnabled) {
-    if (!SETTINGS.pinLockEnabled && SETTINGS.parentalPin[0] == '\0') {
-      if (auto activity = makeUniqueNoThrow<PinLockActivity>(renderer, mappedInput, PinLockActivity::Mode::Setup)) {
+    if (!SETTINGS.pinLockEnabled) {
+      if (auto activity = makeUniqueNoThrow<PinLockActivity>(renderer, mappedInput, PinLockActivity::Mode::Create)) {
         startActivityForResult(std::move(activity), [this](const ActivityResult&) {
           rebuildSettings();
           requestUpdate();
@@ -277,7 +281,7 @@ void SettingsActivity::toggleSelectedSetting() {
         LOG_ERR("SETTINGS", "OOM: PIN setup activity");
       }
     } else {
-      promptForPin(!SETTINGS.pinLockEnabled, false);
+      promptForPin(false);
     }
     return;
   }
@@ -565,24 +569,24 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
   return "";
 }
 
-void SettingsActivity::promptForPin(const bool enableLock, const bool retry) {
+void SettingsActivity::promptForPin(const bool retry) {
   auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(
       renderer, mappedInput, I18N.get(retry ? StrId::STR_INCORRECT_PIN : StrId::STR_ENTER_PIN), "", 4, InputType::Pin);
   if (!keyboard) {
     LOG_ERR("SETTINGS", "OOM: PIN verification keyboard");
     return;
   }
-  startActivityForResult(std::move(keyboard), [this, enableLock](const ActivityResult& result) {
+  startActivityForResult(std::move(keyboard), [this](const ActivityResult& result) {
     if (result.isCancelled) return;
     const auto* entry = std::get_if<KeyboardResult>(&result.data);
     if (entry && entry->text == SETTINGS.parentalPin) {
-      SETTINGS.pinLockEnabled = enableLock;
+      SETTINGS.pinLockEnabled = 0;
       SETTINGS.saveToFile();
       rebuildSettings();
       requestUpdate();
       return;
     }
-    promptForPin(enableLock, true);
+    promptForPin(true);
   });
 }
 

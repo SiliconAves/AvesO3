@@ -691,7 +691,7 @@ STR_CONFIRM_PIN: "Confirm new PIN"
 STR_ENTER_PIN: "Enter PIN"
 
 STR_PIN_LOCK: "PIN Lock"
-STR_SET_CHANGE_PIN: "Set / Change PIN"
+STR_SET_CHANGE_PIN: "Change PIN"
 STR_INCORRECT_PIN: "Incorrect PIN"
 STR_PIN_LOCK_START_FAILED: "PIN lock could not start."
 STR_PIN_MUST_BE_4_DIGITS: "PIN must be 4 digits."

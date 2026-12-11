@@ -13,7 +13,9 @@
 // pad; this activity only shows the prompt behind it.
 class PinLockActivity final : public Activity {
  public:
-  enum class Mode { Setup, Unlock };
+  // Setup: change the PIN (verifies the current one first). Create: choose a new PIN with no
+  // verification, used when switching the lock on. Unlock: the boot/wake lock.
+  enum class Mode { Setup, Create, Unlock };
 
   explicit PinLockActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, Mode mode,
                            std::string resumePath = "", bool resumeReader = false, bool needsWakeRefresh = false,

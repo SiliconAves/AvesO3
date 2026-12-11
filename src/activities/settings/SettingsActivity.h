@@ -211,7 +211,7 @@ class SettingsActivity final : public UiListActivity {
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
   bool handleCustomInput() override;
-  void promptForPin(bool enableLock, bool retry);
+  void promptForPin(bool retry);
   const char* headerTitle() const override;
   void drawFooter() override;
 
