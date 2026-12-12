@@ -15,6 +15,7 @@
 #include "Ao3MarkedForLaterStore.h"
 #include "Ao3NewChaptersStore.h"
 #include "Ao3WipsStore.h"
+#include "ClippingStore.h"
 #include "RecentBooksStore.h"
 
 namespace {
@@ -94,9 +95,9 @@ bool transferFic(const std::string& srcPath, const std::string& dstPath) {
         return false;
     }
 
-    // 1. Move the epub.
-    if (!Storage.rename(srcPath.c_str(), dstPath.c_str())) {
-        LOG_ERR("AO3BKM", "Rename failed: %s -> %s", srcPath.c_str(), dstPath.c_str());
+    // 1. Move the epub and its clipping store.
+    if (!ClippingStore::moveBook(srcPath, dstPath)) {
+        LOG_ERR("AO3BKM", "Move failed: %s -> %s", srcPath.c_str(), dstPath.c_str());
         return false;
     }
 
@@ -104,7 +105,7 @@ bool transferFic(const std::string& srcPath, const std::string& dstPath) {
     if (Storage.exists(newCache.c_str())) Storage.removeDir(newCache.c_str());
     if (!Storage.rename(oldCache.c_str(), newCache.c_str())) {
         LOG_ERR("AO3BKM", "Cache rename failed, rolling back");
-        Storage.rename(dstPath.c_str(), srcPath.c_str());
+        ClippingStore::moveBook(dstPath, srcPath);
         return false;
     }
 
@@ -112,7 +113,7 @@ bool transferFic(const std::string& srcPath, const std::string& dstPath) {
     if (!patchSidecarPath(newCache, dstPath)) {
         LOG_ERR("AO3BKM", "Sidecar patch failed, rolling back");
         Storage.rename(newCache.c_str(), oldCache.c_str());
-        Storage.rename(dstPath.c_str(), srcPath.c_str());
+        ClippingStore::moveBook(dstPath, srcPath);
         return false;
     }
 
@@ -123,7 +124,7 @@ bool transferFic(const std::string& srcPath, const std::string& dstPath) {
         LOG_ERR("AO3BKM", "Index write failed, rolling back");
         patchSidecarPath(newCache, srcPath);
         Storage.rename(newCache.c_str(), oldCache.c_str());
-        Storage.rename(dstPath.c_str(), srcPath.c_str());
+        ClippingStore::moveBook(dstPath, srcPath);
         return false;
     }
 
@@ -233,9 +234,9 @@ std::string archiveFic(const std::string& srcPath) {
         return "";
     }
 
-    // 1. Move the .epub file.
-    if (!Storage.rename(srcPath.c_str(), dstPath.c_str())) {
-        LOG_ERR("AO3ARC", "Rename failed: %s -> %s", srcPath.c_str(), dstPath.c_str());
+    // 1. Move the .epub file and its clipping store.
+    if (!ClippingStore::moveBook(srcPath, dstPath)) {
+        LOG_ERR("AO3ARC", "Move failed: %s -> %s", srcPath.c_str(), dstPath.c_str());
         return "";
     }
 
@@ -311,9 +312,9 @@ std::string restoreFic(const std::string& srcPath) {
         Storage.mkdir(originalDir.c_str(), true);
     }
 
-    // Move the file back.
-    if (!Storage.rename(srcPath.c_str(), originalPath.c_str())) {
-        LOG_ERR("AO3ARC", "Restore rename failed: %s -> %s",
+    // Move the file and its clipping store back.
+    if (!ClippingStore::moveBook(srcPath, originalPath)) {
+        LOG_ERR("AO3ARC", "Restore move failed: %s -> %s",
                 srcPath.c_str(), originalPath.c_str());
         return "";
     }
