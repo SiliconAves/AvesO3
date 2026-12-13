@@ -18,10 +18,16 @@ namespace {
  */
 class HtmlScraper : public Print {
  public:
+  enum class SummaryMode {
+    NONE,
+    FFF,
+    NATIVE_BLOCKQUOTE
+  };
+
   Ao3LibraryMetadata& meta;
   char buffer[1024];
   size_t bufferSize = 0;
-  bool inSummary = false;
+  SummaryMode summaryMode = SummaryMode::NONE;
   bool inTag = false;
   size_t summaryBytes = 0;
   bool isInProgress = false;
@@ -37,7 +43,7 @@ class HtmlScraper : public Print {
     memset(buffer, 0, sizeof(buffer));
     bufferSize = 0;
     summaryBytes = 0;
-    inSummary = false;
+    summaryMode = SummaryMode::NONE;
     inTag = false;
     isInProgress = false;
     memset(scrapedFandom, 0, sizeof(scrapedFandom));
@@ -153,22 +159,43 @@ class HtmlScraper : public Print {
   size_t write(uint8_t b) override {
     char c = (char)b;
 
-    if (inSummary) {
-      if (c == '<') inTag = true;
-      if (!inTag && summaryBytes < 511) {
-        meta.summary[summaryBytes++] = c;
-      }
-      if (c == '>') {
-        inTag = false;
-        if (bufferSize > 6 && (strstr(buffer + bufferSize - 6, "</p>") || strstr(buffer + bufferSize - 6, "</div>"))) {
-          if (summaryBytes > 30) inSummary = false;
-        }
-      }
+    if (bufferSize < sizeof(buffer) - 1) {
+      buffer[bufferSize++] = c;
+      buffer[bufferSize] = 0;
     }
 
-    if (bufferSize < sizeof(buffer) - 1) {
-      buffer[bufferSize++] = (char)c;
-      buffer[bufferSize] = 0;
+    if (summaryMode != SummaryMode::NONE) {
+      if (c == '<') {
+        inTag = true;
+      } else if (c == '>') {
+        inTag = false;
+        switch (summaryMode) {
+          case SummaryMode::NATIVE_BLOCKQUOTE:
+            if (bufferSize >= 13 && strncasecmp(buffer + bufferSize - 13, "</blockquote>", 13) == 0) {
+              summaryMode = SummaryMode::NONE;
+            }
+            break;
+          case SummaryMode::FFF:
+            if (summaryBytes > 30 &&
+                ((bufferSize >= 4 && strncasecmp(buffer + bufferSize - 4, "</p>", 4) == 0) ||
+                 (bufferSize >= 5 && strncasecmp(buffer + bufferSize - 5, "</dd>", 5) == 0) ||
+                 (bufferSize >= 6 && strncasecmp(buffer + bufferSize - 6, "</div>", 6) == 0))) {
+              summaryMode = SummaryMode::NONE;
+            }
+            break;
+          case SummaryMode::NONE:
+            break;
+        }
+      } else if (!inTag) {
+        if (summaryBytes < sizeof(meta.summary) - 1) {
+          meta.summary[summaryBytes++] = c;
+          meta.summary[summaryBytes] = '\0';
+        }
+        if (summaryBytes >= sizeof(meta.summary) - 1) {
+          summaryMode = SummaryMode::NONE;
+          inTag = false;
+        }
+      }
     }
 
     if (bufferSize > 800) {
@@ -371,19 +398,37 @@ class HtmlScraper : public Print {
     }
 
     const char* sumPos = strstr(buffer, "Summary:");
-    if (sumPos && !inSummary && meta.summary[0] == '\0') {
+    if (sumPos && summaryMode == SummaryMode::NONE && meta.summary[0] == '\0') {
       const char* scan = sumPos + (sizeof("Summary:") - 1);
       bool htm = false;
       while (scan < buffer + bufferSize) {
         if (*scan == '<') htm = true;
         else if (*scan == '>') htm = false;
         else if (!htm && !isspace(static_cast<unsigned char>(*scan)) && *scan != ':' && *scan != '-' && *scan != '/') {
-            inSummary = true;
-            while (scan < buffer + bufferSize && summaryBytes < 511) {
-                if (*scan == '<') htm = true;
-                else if (*scan == '>') htm = false;
-                else if (!htm) meta.summary[summaryBytes++] = *scan;
+            summaryMode = SummaryMode::FFF;
+            inTag = false;
+            while (scan < buffer + bufferSize && summaryBytes < sizeof(meta.summary) - 1) {
+                if (*scan == '<') {
+                  inTag = true;
+                  if (summaryBytes > 30 &&
+                      ((static_cast<size_t>(buffer + bufferSize - scan) >= 4 && strncasecmp(scan, "</p>", 4) == 0) ||
+                       (static_cast<size_t>(buffer + bufferSize - scan) >= 5 && strncasecmp(scan, "</dd>", 5) == 0) ||
+                       (static_cast<size_t>(buffer + bufferSize - scan) >= 6 && strncasecmp(scan, "</div>", 6) == 0))) {
+                    summaryMode = SummaryMode::NONE;
+                    inTag = false;
+                    break;
+                  }
+                } else if (*scan == '>') {
+                  inTag = false;
+                } else if (!inTag) {
+                  meta.summary[summaryBytes++] = *scan;
+                }
                 scan++;
+            }
+            meta.summary[summaryBytes] = '\0';
+            if (summaryBytes >= sizeof(meta.summary) - 1) {
+              summaryMode = SummaryMode::NONE;
+              inTag = false;
             }
             break;
         }
@@ -391,7 +436,7 @@ class HtmlScraper : public Print {
       }
     }
 
-    if (meta.summary[0] == '\0') tryExtractNativeSummary();
+    if (meta.summary[0] == '\0' && summaryMode == SummaryMode::NONE) tryExtractNativeSummary();
 
     // Native AO3: extract work ID from works/ URL in HTML
     const char* pos = strstr(buffer, "archiveofourown.org/works/");
@@ -429,23 +474,31 @@ class HtmlScraper : public Print {
     const char* gt = strchr(bq, '>');
     if (!gt) return;
     const char* scan = gt + 1;
-    bool inTag = false;
-    size_t base = strlen(meta.summary);
-    while (scan < buffer + bufferSize && base < 511) {
+    inTag = false;
+    summaryBytes = strlen(meta.summary);
+    bool closed = false;
+    while (scan < buffer + bufferSize && summaryBytes < sizeof(meta.summary) - 1) {
       if (*scan == '<') {
         if (static_cast<size_t>(buffer + bufferSize - scan) >= 13 &&
-            strncmp(scan, "</blockquote>", 13) == 0) {
+            strncasecmp(scan, "</blockquote>", 13) == 0) {
+          closed = true;
           break;
         }
         inTag = true;
       } else if (*scan == '>') {
         inTag = false;
       } else if (!inTag) {
-        meta.summary[base++] = *scan;
+        meta.summary[summaryBytes++] = *scan;
       }
       scan++;
     }
-    meta.summary[base] = '\0';
+    meta.summary[summaryBytes] = '\0';
+    if (!closed && summaryBytes < sizeof(meta.summary) - 1) {
+      summaryMode = SummaryMode::NATIVE_BLOCKQUOTE;
+    } else {
+      summaryMode = SummaryMode::NONE;
+      inTag = false;
+    }
   }
 
   void findFuzzyField(const char* anchor, std::function<void(const char*)> callback) {
