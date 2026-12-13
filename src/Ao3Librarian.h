@@ -20,13 +20,28 @@ class Ao3Librarian {
    */
   static bool sniffNativeAo3Preface(const Epub& epub);
 
+  struct BatchIndexState {
+    uint16_t recordCount = 0;
+    uint32_t nextSequence = 0;
+    std::vector<uint16_t> freeSlots;
+    size_t freeSlotCursor = 0;
+
+    void reset() {
+      recordCount = 0;
+      nextSequence = 0;
+      freeSlots.clear();
+      freeSlotCursor = 0;
+    }
+  };
+
   /**
    * @brief Scrapes metadata from the given EPUB and saves it to the sidecar.
    * @param epub The EPUB object (must be loaded).
    * @param force If true, overwrites existing library info.
+   * @param batchState Optional pre-scanned index state for O(1) batch inserts.
    * @return true if successful or if info already exists.
    */
-  static bool scrape(const Epub& epub, bool force = false);
+  static bool scrape(const Epub& epub, bool force = false, BatchIndexState* batchState = nullptr);
 
   /**
    * @brief Reads the library info sidecar if it exists.
@@ -61,7 +76,8 @@ class Ao3Librarian {
    * @brief Writes a compact record into the unified index file.
    */
   static bool writeIndexRecord(const CompactIndexRecord& rec,
-                               const char* indexPath = Ao3Paths::MAIN_INDEX);
+                               const char* indexPath = Ao3Paths::MAIN_INDEX,
+                               BatchIndexState* batchState = nullptr);
 
   /**
    * @brief Marks a record as tombstoned (deleted) in the index.

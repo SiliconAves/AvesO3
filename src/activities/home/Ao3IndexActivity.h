@@ -51,6 +51,7 @@ class Ao3IndexActivity final : public Activity, private UiAppHost {
   std::string dirArena;
   std::vector<uint32_t> indexedHashes;
   std::vector<std::string> pendingBooks;
+  Ao3Librarian::BatchIndexState batchIndexState;
 
   // Progress variables
   size_t currentBookIndex = 0;

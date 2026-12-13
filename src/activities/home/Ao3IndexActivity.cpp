@@ -259,6 +259,7 @@ void Ao3IndexActivity::loadSettings() {
 
 void Ao3IndexActivity::buildIndexedHashes() {
   indexedHashes.clear();
+  batchIndexState.reset();
   const char* indexPath = targetIndexPath();
   if (!Storage.exists(indexPath)) return;
 
@@ -268,16 +269,29 @@ void Ao3IndexActivity::buildIndexedHashes() {
   char magic[4];
   uint8_t version;
   uint16_t recordCount;
-  if (f.read(magic, 4) == 4 && f.read(&version, 1) == 1 && f.read((uint8_t*)&recordCount, 2) == 2) {
-    f.seek(12); // Seek past header
+  uint32_t nextSequence;
+  if (f.read(magic, 4) == 4 &&
+      f.read(&version, 1) == 1 &&
+      f.read((uint8_t*)&recordCount, 2) == 2 &&
+      f.read((uint8_t*)&nextSequence, 4) == 4 &&
+      memcmp(magic, "AO3X", 4) == 0 &&
+      version == 1 &&
+      recordCount <= MAX_LIBRARY_BOOKS) {
+    f.seek(INDEX_HEADER_SIZE); // Seek past header
     indexedHashes.reserve(recordCount + failedHashes.size() + 16);
     CompactIndexRecord rec;
+    uint16_t validRecordsRead = 0;
     for (uint16_t i = 0; i < recordCount; i++) {
       if (f.read((uint8_t*)&rec, sizeof(rec)) != sizeof(rec)) break;
-      if (!(rec.flags & 0x01)) {
+      validRecordsRead++;
+      if (rec.flags & AO3_FLAG_TOMBSTONE) {
+        batchIndexState.freeSlots.push_back(i);
+      } else {
         indexedHashes.push_back(rec.cacheHash);
       }
     }
+    batchIndexState.recordCount = validRecordsRead;
+    batchIndexState.nextSequence = nextSequence;
   }
   f.close();
   std::sort(indexedHashes.begin(), indexedHashes.end());
@@ -591,7 +605,9 @@ void Ao3IndexActivity::startDirIndexing() {
           }
           childScratch.append(name);
           uint32_t hash = static_cast<uint32_t>(std::hash<std::string>{}(childScratch));
-          if (!std::binary_search(indexedHashes.begin(), indexedHashes.end(), hash)) {
+          auto it = std::lower_bound(indexedHashes.begin(), indexedHashes.end(), hash);
+          if (it == indexedHashes.end() || *it != hash) {
+            indexedHashes.insert(it, hash);
             pendingBooks.push_back(childScratch);
           }
         }
@@ -625,18 +641,13 @@ void Ao3IndexActivity::tickDirIndexing() {
   // Batch exhausted. If we got fewer books than requested, this was the last batch.
   // Otherwise there may be more unindexed books, so show the batch complete prompt.
   if (currentBookIndex >= pendingBooks.size()) {
+    batchIndexState.reset();
+    std::vector<uint16_t>().swap(batchIndexState.freeSlots);
     if ((int)pendingBooks.size() < batchSize) {
       state = State::DIR_COMPLETE;
     } else {
       state = State::DIR_BATCH_COMPLETE;
     }
-    requestUpdate(true);
-    return;
-  }
-
-  if (isLibraryFull(targetIndexPath())) {
-    state = State::DIR_COMPLETE;
-    errorMessage = (libraryMode_ == Ao3LibraryMode::BOOKMARKS) ? "Bookmarks full (1000 books)." : "AO3 library full (1000 books).";
     requestUpdate(true);
     return;
   }
@@ -654,7 +665,7 @@ void Ao3IndexActivity::tickDirIndexing() {
     Epub epub(filePath, "/.crosspoint");
     if (epub.load(true, true, true)) {
       currentBookTitle = epub.getTitle();
-      indexedOk = Ao3Librarian::scrape(epub, /*force=*/true);
+      indexedOk = Ao3Librarian::scrape(epub, /*force=*/true, &batchIndexState);
     }
   }  // loan restores framebuffer white before lock releases; epub destroyed here
 

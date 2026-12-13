@@ -756,7 +756,7 @@ void extractTagsFromAnchor(const char* anchor) {
 
 } // namespace
 
-bool Ao3Librarian::scrape(const Epub& epub, bool force) {
+bool Ao3Librarian::scrape(const Epub& epub, bool force, BatchIndexState* batchState) {
   // Archived fics are intentionally outside the library; their sidecar filepath
   // is the restore origin. Never overwrite it — return true so callers don't
   // treat this as an indexing error.
@@ -856,7 +856,7 @@ bool Ao3Librarian::scrape(const Epub& epub, bool force) {
       if (meta->chapterCount == 1) rec.flags |= AO3_FLAG_ONESHOT;
     }
 
-    if (!writeIndexRecord(rec, Ao3Paths::indexPathFor(epub.getPath()))) {
+    if (!writeIndexRecord(rec, Ao3Paths::indexPathFor(epub.getPath()), batchState)) {
         return false;
     }
 
@@ -1021,7 +1021,9 @@ bool Ao3Librarian::hasAnyAo3Fics() {
   return found;
 }
 
-bool Ao3Librarian::writeIndexRecord(const CompactIndexRecord& rec, const char* indexPath) {
+bool Ao3Librarian::writeIndexRecord(const CompactIndexRecord& rec,
+                                    const char* indexPath,
+                                    BatchIndexState* batchState) {
     // --- Validate existing file ---
     bool needsCreate = false;
     if (!Storage.exists(indexPath)) {
@@ -1059,11 +1061,58 @@ bool Ao3Librarian::writeIndexRecord(const CompactIndexRecord& rec, const char* i
         f.write((uint8_t*)&s, 4);
         f.write(&r, 1);
         f.close();
+        if (batchState) {
+            batchState->reset();
+        }
     }
 
     // --- Open for read/write ---
     HalFile f = Storage.open(indexPath, O_RDWR);
     if (!f) return false;
+
+    // --- O(1) fast path for known-new batch records ---
+    if (batchState) {
+        CompactIndexRecord recToWrite = rec;
+        recToWrite.addedSequence = batchState->nextSequence;
+
+        if (batchState->freeSlotCursor < batchState->freeSlots.size()) {
+            uint16_t slot = batchState->freeSlots[batchState->freeSlotCursor];
+            if (!f.seek(offsetOf(slot)) ||
+                f.write((uint8_t*)&recToWrite, sizeof(recToWrite)) != sizeof(recToWrite)) {
+                f.close();
+                return false;
+            }
+            batchState->freeSlotCursor++;
+            batchState->nextSequence++;
+        } else {
+            if (batchState->recordCount >= MAX_LIBRARY_BOOKS) {
+                f.close();
+                return false;
+            }
+            uint16_t newSlot = batchState->recordCount;
+            if (!f.seek(offsetOf(newSlot)) ||
+                f.write((uint8_t*)&recToWrite, sizeof(recToWrite)) != sizeof(recToWrite)) {
+                f.close();
+                return false;
+            }
+            uint16_t newRecordCount = newSlot + 1;
+            uint32_t newNextSeq = batchState->nextSequence + 1;
+            f.seek(5);
+            f.write((uint8_t*)&newRecordCount, 2);
+            f.seek(7);
+            f.write((uint8_t*)&newNextSeq, 4);
+            f.close();
+            batchState->recordCount = newRecordCount;
+            batchState->nextSequence = newNextSeq;
+            return true;
+        }
+
+        uint32_t newNextSeq = batchState->nextSequence;
+        f.seek(7);
+        f.write((uint8_t*)&newNextSeq, 4);
+        f.close();
+        return true;
+    }
 
     char     magic[4];
     uint8_t  version;
@@ -1081,21 +1130,37 @@ bool Ao3Librarian::writeIndexRecord(const CompactIndexRecord& rec, const char* i
     uint8_t  preservedFlags = 0;
     int32_t  freeSlot       = -1;
     uint16_t liveCount      = 0;
-    CompactIndexRecord existing;
-    for (uint16_t i = 0; i < recordCount; i++) {
-        if (f.read((uint8_t*)&existing, sizeof(existing)) != sizeof(existing)) {
-            break;
-        }
-        if (existing.flags & 1) {
-            if (freeSlot < 0) freeSlot = i;
-        } else {
-            liveCount++;
-            if (existing.cacheHash == rec.cacheHash) {
-                updateSlot     = i;
-                preservedSeq   = existing.addedSequence;
-                preservedFlags = existing.flags & AO3_FLAG_FINISHED;
+
+    constexpr size_t CHUNK_SIZE = 16;
+    auto chunkBuf = std::unique_ptr<CompactIndexRecord[]>(new (std::nothrow) CompactIndexRecord[CHUNK_SIZE]);
+    CompactIndexRecord singleRec;
+
+    uint16_t processed = 0;
+    while (processed < recordCount) {
+        uint16_t toRead = chunkBuf ? std::min<uint16_t>(CHUNK_SIZE, recordCount - processed) : 1;
+        size_t bytesToRead = toRead * sizeof(CompactIndexRecord);
+        CompactIndexRecord* records = chunkBuf ? chunkBuf.get() : &singleRec;
+        int bytesRead = f.read(records, bytesToRead);
+        if (bytesRead <= 0) break;
+        uint16_t recordsRead = static_cast<uint16_t>(bytesRead / sizeof(CompactIndexRecord));
+        if (recordsRead == 0) break;
+
+        for (uint16_t j = 0; j < recordsRead; j++) {
+            uint16_t i = processed + j;
+            const auto& existing = records[j];
+            if (existing.flags & 1) {
+                if (freeSlot < 0) freeSlot = i;
+            } else {
+                liveCount++;
+                if (existing.cacheHash == rec.cacheHash) {
+                    updateSlot     = i;
+                    preservedSeq   = existing.addedSequence;
+                    preservedFlags = existing.flags & AO3_FLAG_FINISHED;
+                }
             }
         }
+        processed += recordsRead;
+        if (recordsRead < toRead) break;
     }
 
     CompactIndexRecord recToWrite = rec;
