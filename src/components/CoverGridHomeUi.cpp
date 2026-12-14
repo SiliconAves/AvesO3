@@ -19,6 +19,7 @@
 #include "icons/blocks.h"
 #include "icons/book.h"
 #include "icons/bookmarkheart.h"
+#include "icons/finished.h"
 #include "icons/folder.h"
 #include "icons/globe.h"
 #include "icons/library.h"
@@ -39,7 +40,7 @@ constexpr int COVER_ROW_EXTRA_HEIGHT = 8;
 
 // Indexed by CoverGridHomeUi::Tab (Next/Prev are drawn as chevrons, not icons).
 constexpr const uint8_t* TAB_ICONS[] = {Ao3libraryIcon, RecentIcon, LibraryIcon, BookmarkheartIcon,
-                                        Ao3libraryIcon, TransferIcon, FolderIcon, GlobeIcon,
+                                        FinishedIcon, TransferIcon, FolderIcon, GlobeIcon,
                                         Settings2Icon, BlocksIcon};
 static_assert(sizeof(TAB_ICONS) / sizeof(TAB_ICONS[0]) == static_cast<size_t>(CoverGridHomeUi::Tab::Next),
               "TAB_ICONS must match the icon tabs in CoverGridHomeUi::Tab");

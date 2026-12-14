@@ -845,7 +845,7 @@ void HomeActivity::render(RenderLock&&) {
 
 if (menuPage == 0) {
     menuItems = {"AO3 Fanfiction", "Dashboard", tr(STR_LIBRARY), "AO3 Bookmarks", "AO3 Repository"};
-    menuIcons = {Ao3Library, Recent, Library, BookmarkHeart, Ao3Library};
+    menuIcons = {Ao3Library, Recent, Library, BookmarkHeart, Repository};
     if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
       menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
       menuIcons.insert(menuIcons.begin(), Book);

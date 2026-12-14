@@ -153,7 +153,8 @@ enum UIIcon {
   SendToAvesO3,
   OpdsBrowser,
   BookmarkHeart,
-  Blocks
+  Blocks,
+  Repository
 };
 
 // Default theme implementation (Classic Theme)

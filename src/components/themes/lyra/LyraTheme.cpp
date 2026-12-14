@@ -22,6 +22,7 @@
 #include "components/icons/book.h"
 #include "components/icons/bookmark.h"
 #include "components/icons/cover.h"
+#include "components/icons/finished.h"
 #include "components/icons/coverao3.h"
 #include "components/icons/folder.h"
 #include "components/icons/globe.h"
@@ -79,6 +80,8 @@ const uint8_t* iconForName(UIIcon icon) {
       return GlobeIcon;
     case UIIcon::BookmarkHeart:
       return BookmarkheartIcon;
+    case UIIcon::Repository:
+      return FinishedIcon;
     default:
       return nullptr;
   }
