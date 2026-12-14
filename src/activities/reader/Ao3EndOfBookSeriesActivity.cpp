@@ -58,7 +58,7 @@ void Ao3EndOfBookSeriesActivity::loadViewEntries() {
     return a.seriesPart < b.seriesPart;
   });
   for (size_t i = 0; i < viewEntries.size(); i++) {
-if (viewEntries[i].cacheHash == originCacheHash_) {
+    if (viewEntries[i].cacheHash == originCacheHash_) {
       selectorIndex = i;
       break;
     }
