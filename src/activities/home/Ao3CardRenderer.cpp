@@ -264,15 +264,166 @@ void renderCard(GfxRenderer& renderer, RenderLock& lock, int y, const ViewEntry&
     const int pillRadius = std::min(6, pillH / 2);
     int blockY = y + selectionHeight + 12;
 
-    // Tags
-    int tagX = margin;
-    for (int j = 0; j < 4; j++) {
-      if (meta.tags[j][0] == 0) break;
-      const int tagW = renderer.getTextWidth(SMALL_FONT_ID, meta.tags[j]) + 16;
-      if (tagX + tagW > renderer.getScreenWidth() - margin) break;
-      renderer.drawRoundedRect(tagX, blockY, tagW, pillH, 1, pillRadius, true);
-      renderer.drawText(SMALL_FONT_ID, tagX + 8, blockY + pillTextOffsetY, meta.tags[j]);
-      tagX += tagW + 8;
+    // Tags (always show at least min(tagCount, 3); show 4th if it fits whole or >= 6 chars + "..")
+    int tagCount = 0;
+    int natW[4] = {0, 0, 0, 0};
+    while (tagCount < 4 && meta.tags[tagCount][0] != '\0') {
+      natW[tagCount] = renderer.getTextWidth(SMALL_FONT_ID, meta.tags[tagCount]);
+      tagCount++;
+    }
+
+    if (tagCount > 0) {
+      constexpr int pillPadX = 16;  // 8px left + 8px right
+      constexpr int pillGap = 8;
+      const int availW = renderer.getScreenWidth() - 2 * margin;
+
+      auto truncateTag = [&](const char* src, int maxTextW, int* outChars) -> std::string {
+        std::string text(src);
+        if (renderer.getTextWidth(SMALL_FONT_ID, text.c_str()) <= maxTextW) {
+          if (outChars) {
+            int count = 0;
+            for (unsigned char c : text) {
+              if ((c & 0xC0) != 0x80) count++;
+            }
+            *outChars = count;
+          }
+          return text;
+        }
+        while (!text.empty()) {
+          // Pop one UTF-8 codepoint
+          while (!text.empty()) {
+            const char c = text.back();
+            text.pop_back();
+            if ((c & 0xC0) != 0x80) break;
+          }
+          // Trim spaces (word boundary) and any existing dots
+          bool trimmedSpace = false;
+          while (!text.empty() && (text.back() == ' ' || text.back() == '.')) {
+            if (text.back() == ' ') trimmedSpace = true;
+            text.pop_back();
+          }
+          if (text.empty()) break;
+
+          // Use ".." when trimming a space between words; use "." mid-word
+          const char* suffix = trimmedSpace ? ".." : ".";
+          if (renderer.getTextWidth(SMALL_FONT_ID, (text + suffix).c_str()) <= maxTextW) {
+            if (outChars) {
+              int count = 0;
+              for (unsigned char c : text) {
+                if ((c & 0xC0) != 0x80) count++;
+              }
+              *outChars = count;
+            }
+            return text + suffix;
+          }
+        }
+        if (outChars) *outChars = 0;
+        return ".";
+      };
+
+      std::string displayTags[4];
+      int actualW[4] = {0, 0, 0, 0};
+      int displayCount = 0;
+
+      auto runWaterFill = [&](int count, std::string outTags[4], int outW[4], int minTruncChars[4]) -> bool {
+        const int budget = std::max(0, availW - (count - 1) * pillGap - count * pillPadX);
+        int allocW[4] = {0, 0, 0, 0};
+        bool fixed[4] = {false, false, false, false};
+        int remBudget = budget;
+        int remCount = count;
+
+        while (remCount > 0) {
+          const int share = remBudget / remCount;
+          bool anyFixed = false;
+          for (int j = 0; j < count; j++) {
+            if (!fixed[j] && natW[j] <= share) {
+              allocW[j] = natW[j];
+              fixed[j] = true;
+              remBudget -= natW[j];
+              remCount--;
+              anyFixed = true;
+            }
+          }
+          if (!anyFixed) {
+            const int baseShare = remBudget / remCount;
+            int extra = remBudget % remCount;
+            for (int j = 0; j < count; j++) {
+              if (!fixed[j]) {
+                allocW[j] = baseShare + (extra > 0 ? 1 : 0);
+                if (extra > 0) extra--;
+              }
+            }
+            break;
+          }
+        }
+
+        int slack = 0;
+        for (int j = 0; j < count; j++) {
+          if (natW[j] <= allocW[j]) {
+            outTags[j] = meta.tags[j];
+            outW[j] = natW[j];
+          } else {
+            const int targetW = allocW[j] + slack;
+            int keptChars = 0;
+            outTags[j] = truncateTag(meta.tags[j], targetW, &keptChars);
+            if (minTruncChars && keptChars < minTruncChars[j]) {
+              return false;
+            }
+            outW[j] = renderer.getTextWidth(SMALL_FONT_ID, outTags[j].c_str());
+            slack = std::max(0, targetW - outW[j]);
+          }
+        }
+        return true;
+      };
+
+      // 1. Try 4 tags with first 3 whole + 4th whole or >= 6 chars + ".."
+      if (tagCount == 4) {
+        const int usedW3 = (natW[0] + pillPadX) + pillGap + (natW[1] + pillPadX) + pillGap +
+                           (natW[2] + pillPadX);
+        const int remFor4 = availW - usedW3 - pillGap;
+        if (remFor4 >= natW[3] + pillPadX) {
+          displayCount = 4;
+          for (int j = 0; j < 4; j++) {
+            displayTags[j] = meta.tags[j];
+            actualW[j] = natW[j];
+          }
+        } else if (remFor4 > pillPadX) {
+          int chars4 = 0;
+          std::string t4 = truncateTag(meta.tags[3], remFor4 - pillPadX, &chars4);
+          if (chars4 >= 6) {
+            displayCount = 4;
+            for (int j = 0; j < 3; j++) {
+              displayTags[j] = meta.tags[j];
+              actualW[j] = natW[j];
+            }
+            displayTags[3] = t4;
+            actualW[3] = renderer.getTextWidth(SMALL_FONT_ID, t4.c_str());
+          }
+        }
+
+        // 2. Otherwise fit all 4 tags together via water-fill (matching legacy ~12-13 char fit)
+        if (displayCount == 0) {
+          int minChars4[4] = {10, 10, 10, 6};
+          if (runWaterFill(4, displayTags, actualW, minChars4)) {
+            displayCount = 4;
+          }
+        }
+      }
+
+      // 3. Otherwise render min(tagCount, 3) tags, keeping short ones snug and extending long ones
+      if (displayCount == 0) {
+        displayCount = std::min(tagCount, 3);
+        runWaterFill(displayCount, displayTags, actualW, nullptr);
+      }
+
+      int tagX = margin;
+      for (int j = 0; j < displayCount; j++) {
+        const int tagW = actualW[j] + pillPadX;
+        renderer.drawRoundedRect(tagX, blockY, tagW, pillH, 1, pillRadius, true);
+        renderer.drawText(SMALL_FONT_ID, tagX + 8, blockY + pillTextOffsetY,
+                          displayTags[j].c_str());
+        tagX += tagW + pillGap;
+      }
     }
     blockY += pillH + 8;
 
