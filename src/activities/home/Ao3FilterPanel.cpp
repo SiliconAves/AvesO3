@@ -16,7 +16,7 @@
 #include "../../Ao3TagMergeStore.h"
 #include "../../components/UIScale.h"
 #include "../../components/UITheme.h"
-#include "../../components/icons/Ao3searchBarIcons.h"
+#include "../../components/icons/Ao3SearchBarIcons.h"
 #include "../../components/icons/search24.h"
 #include "../../fontIds.h"
 
