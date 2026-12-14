@@ -30,6 +30,16 @@ std::string loadAo3FolderSetting() {
     return doc["ao3Folder"] | "";
     }
 
+bool moveFilesOnTransfer() {
+    const char* path = "/.crosspoint/ao3_settings.json";
+    if (!Storage.exists(path)) return false;
+    String json = Storage.readFile(path);
+    if (json.isEmpty()) return false;
+    JsonDocument doc;
+    if (deserializeJson(doc, json)) return false;
+    return doc["moveEpubOnTransfer"] | false;
+}
+
     std::string cachePathFor(const std::string& path) {
     return "/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}(path));
     }
@@ -75,11 +85,10 @@ bool patchSidecarPath(const std::string& cacheDir, const std::string& newPath) {
 // The direction is implied by the paths: indexPathFor() routes the source record
 // and the destination record. Any failure before the record is committed rolls
 // everything back and returns false.
-bool transferFic(const std::string& srcPath, const std::string& dstPath) {
+bool transferFic(const std::string& srcPath, const std::string& dstPath,
+                 const char* dstIndex) {
     const std::string oldCache = cachePathFor(srcPath);
     const std::string newCache = cachePathFor(dstPath);
-    const char* dstIndex = Ao3Paths::indexPathFor(dstPath);
-
     // Pre-flight: nothing is touched unless all of this holds.
     CompactIndexRecord rec;
     if (!Ao3Librarian::readRecord(srcPath, rec)) {
@@ -151,6 +160,16 @@ std::string uniquePath(const std::string& path) {
 }
 
 namespace Ao3ArchiveHelper {
+
+bool isBookmarked(const std::string& path) {
+    const uint32_t hash = static_cast<uint32_t>(std::hash<std::string>{}(path));
+    return Ao3Librarian::hasLiveHash(Ao3Paths::BOOKMARKS_INDEX, hash);
+}
+
+bool isInRepository(const std::string& path) {
+    const uint32_t hash = static_cast<uint32_t>(std::hash<std::string>{}(path));
+    return Ao3Librarian::hasLiveHash(Ao3Paths::REPOSITORY_INDEX, hash);
+}
 
 std::string buildDestinationPath(const std::string& srcPath, const char* rootOverride) {
     const std::string ao3Folder = loadAo3FolderSetting();
@@ -343,14 +362,15 @@ std::string restoreFic(const std::string& srcPath) {
 }
 
 std::string bookmarkFic(const std::string& srcPath) {
-    // Bookmarks and archived fics both live under /read; neither can be bookmarked.
-    if (isInReadFolder(srcPath)) {
-        LOG_ERR("AO3BKM", "Already under /read: %s", srcPath.c_str());
-        return "";
+    const uint32_t hash = static_cast<uint32_t>(std::hash<std::string>{}(srcPath));
+    if (Ao3Librarian::hasLiveHash(Ao3Paths::BOOKMARKS_INDEX, hash)) return srcPath;
+
+    if (!moveFilesOnTransfer()) {
+        return Ao3Librarian::transferRecord(hash, Ao3Paths::BOOKMARKS_INDEX) ? srcPath : "";
     }
 
     const std::string dstPath = buildDestinationPath(srcPath, Ao3Paths::BOOKMARKS_FOLDER);
-    if (dstPath.empty() || !transferFic(srcPath, dstPath)) return "";
+    if (dstPath.empty() || !transferFic(srcPath, dstPath, Ao3Paths::BOOKMARKS_INDEX)) return "";
 
     // Repoint pointers, as in archiveFic.
     RECENT_BOOKS.updatePath(srcPath, dstPath, cachePathFor(srcPath), cachePathFor(dstPath));
@@ -368,9 +388,14 @@ std::string bookmarkFic(const std::string& srcPath) {
 
     
 std::string restoreBookmark(const std::string& srcPath) {
-    if (!Ao3Paths::isInBookmarks(srcPath)) {
+    const uint32_t hash = static_cast<uint32_t>(std::hash<std::string>{}(srcPath));
+    if (!Ao3Librarian::hasLiveHash(Ao3Paths::BOOKMARKS_INDEX, hash)) {
         LOG_ERR("AO3BKM", "Not a bookmarked fic: %s", srcPath.c_str());
         return "";
+    }
+
+    if (!Ao3Paths::isInBookmarks(srcPath)) {
+        return Ao3Librarian::transferRecord(hash, Ao3Paths::MAIN_INDEX) ? srcPath : "";
     }
 
     std::string ao3Folder = loadAo3FolderSetting();
@@ -390,7 +415,7 @@ std::string restoreBookmark(const std::string& srcPath) {
     }
 
     const std::string dstPath = uniquePath(wanted);
-    if (dstPath.empty() || !transferFic(srcPath, dstPath)) return "";
+    if (dstPath.empty() || !transferFic(srcPath, dstPath, Ao3Paths::MAIN_INDEX)) return "";
 
     RECENT_BOOKS.updatePath(srcPath, dstPath, cachePathFor(srcPath), cachePathFor(dstPath));
     if (APP_STATE.openEpubPath == srcPath) {
@@ -400,6 +425,49 @@ std::string restoreBookmark(const std::string& srcPath) {
 
     repointDashboardStores(srcPath, dstPath);
     LOG_INF("AO3BKM", "Restored bookmark: %s -> %s", srcPath.c_str(), dstPath.c_str());
+    return dstPath;
+}
+
+std::string moveToRepository(const std::string& srcPath) {
+    const uint32_t hash = static_cast<uint32_t>(std::hash<std::string>{}(srcPath));
+    if (Ao3Librarian::hasLiveHash(Ao3Paths::REPOSITORY_INDEX, hash)) return srcPath;
+    if (!moveFilesOnTransfer()) {
+        return Ao3Librarian::transferRecord(hash, Ao3Paths::REPOSITORY_INDEX) ? srcPath : "";
+    }
+
+    const std::string dstPath = buildDestinationPath(srcPath, Ao3Paths::REPOSITORY_FOLDER);
+    if (dstPath.empty() || !transferFic(srcPath, dstPath, Ao3Paths::REPOSITORY_INDEX)) return "";
+    RECENT_BOOKS.updatePath(srcPath, dstPath, cachePathFor(srcPath), cachePathFor(dstPath));
+    if (APP_STATE.openEpubPath == srcPath) {
+        APP_STATE.openEpubPath = dstPath;
+        APP_STATE.saveToFile();
+    }
+    repointDashboardStores(srcPath, dstPath);
+    return dstPath;
+}
+
+std::string removeFromRepository(const std::string& srcPath) {
+    const uint32_t hash = static_cast<uint32_t>(std::hash<std::string>{}(srcPath));
+    if (!Ao3Librarian::hasLiveHash(Ao3Paths::REPOSITORY_INDEX, hash)) return "";
+    if (!Ao3Paths::isInRepositoryFolder(srcPath)) {
+        return Ao3Librarian::transferRecord(hash, Ao3Paths::MAIN_INDEX) ? srcPath : "";
+    }
+
+    std::string ao3Folder = loadAo3FolderSetting();
+    while (ao3Folder.size() > 1 && ao3Folder.back() == '/') ao3Folder.pop_back();
+    if (ao3Folder.empty()) return "";
+    const std::string relPart = srcPath.substr(sizeof(Ao3Paths::REPOSITORY_PREFIX) - 1);
+    const std::string wanted = (ao3Folder == "/") ? "/" + relPart : ao3Folder + "/" + relPart;
+    const size_t slash = wanted.rfind('/');
+    if (slash != 0) Storage.mkdir(wanted.substr(0, slash).c_str(), true);
+    const std::string dstPath = uniquePath(wanted);
+    if (dstPath.empty() || !transferFic(srcPath, dstPath, Ao3Paths::MAIN_INDEX)) return "";
+    RECENT_BOOKS.updatePath(srcPath, dstPath, cachePathFor(srcPath), cachePathFor(dstPath));
+    if (APP_STATE.openEpubPath == srcPath) {
+        APP_STATE.openEpubPath = dstPath;
+        APP_STATE.saveToFile();
+    }
+    repointDashboardStores(srcPath, dstPath);
     return dstPath;
 }
 

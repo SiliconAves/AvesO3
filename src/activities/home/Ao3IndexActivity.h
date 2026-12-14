@@ -29,6 +29,7 @@ class Ao3IndexActivity final : public Activity, private UiAppHost {
     DIR_DISCOVERY,
     DIR_DISCOVERY_CONFIRM,
     DIR_INDEXING,
+    DIR_REPAIR,
     DIR_BATCH_COMPLETE,
     DIR_COMPLETE,
     DIR_FAILED_LIST,
@@ -50,6 +51,7 @@ class Ao3IndexActivity final : public Activity, private UiAppHost {
   // Discovery / Scan state variables
   std::string dirArena;
   std::vector<uint32_t> indexedHashes;
+  std::vector<uint64_t> secondaryWorkIds;
   std::vector<std::string> pendingBooks;
   Ao3Librarian::BatchIndexState batchIndexState;
 
@@ -59,8 +61,16 @@ class Ao3IndexActivity final : public Activity, private UiAppHost {
   size_t batchCount = 0;
   size_t successCount = 0;
   size_t failureCount = 0;
+  size_t targetLiveCount_ = 0;
+  size_t secondarySkipCount = 0;
+  size_t workIdSkipCount = 0;
+  size_t movedSkipCount = 0;
+  size_t downloadMoveCount = 0;
   size_t unindexedCount = 0;
   std::vector<std::string> failedBooks;
+  std::vector<std::string> damagedBooks;
+  bool repairThenComplete = false;
+  bool downloadExcluded = false;
   std::vector<uint32_t> failedHashes;  // exclusion only, uncapped
   uint32_t gateBlockKb_ = 0;           // largest block (KB) when the gate tripped
   std::string currentBookTitle;
@@ -75,8 +85,9 @@ class Ao3IndexActivity final : public Activity, private UiAppHost {
     if (mode == Ao3IndexMode::SINGLE) {
       return Ao3Paths::indexPathFor(targetPath);
     }
-    return (libraryMode_ == Ao3LibraryMode::BOOKMARKS) ? Ao3Paths::BOOKMARKS_INDEX
-                                                        : Ao3Paths::MAIN_INDEX;
+    if (libraryMode_ == Ao3LibraryMode::BOOKMARKS) return Ao3Paths::BOOKMARKS_INDEX;
+    if (libraryMode_ == Ao3LibraryMode::REPOSITORY) return Ao3Paths::REPOSITORY_INDEX;
+    return Ao3Paths::MAIN_INDEX;
   }
 
   void runHeapCheck();
@@ -88,6 +99,11 @@ class Ao3IndexActivity final : public Activity, private UiAppHost {
   void tickDirDiscovery();
   void startDirIndexing();
   void tickDirIndexing();
+  void tickDirRepair();
+  void finishIndexing(bool lastBatch);
+  bool salvageDamaged(const std::string& path);
+  std::string moveToDownloadAgain(const std::string& src);
+  void excludeDownloadAgain();
 
   void loadSettings();
   void buildIndexedHashes();

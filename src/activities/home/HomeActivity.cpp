@@ -61,7 +61,7 @@ int HomeActivity::getMenuItemCount() const {
 }
 
 int HomeActivity::getPage1ItemCount() const {
-  int count = 2;  // Browse Files and Settings are always on page 1
+  int count = 3;  // Browse Files, File Transfer and Settings are always on page 1
   if (hasOpdsServers) count++;
   if (hasPlugins) count++;
   return count;
@@ -397,6 +397,7 @@ void HomeActivity::loop() {
         case T::Dashboard: onRecentsOpen(); break;
         case T::Library:   onLibraryOpen(); break;
         case T::Bookmarks: onBookmarksOpen(); break;
+        case T::Repository: onRepositoryOpen(); break;
         case T::Transfer:  onFileTransferOpen(); break;
         case T::Files:     onFileBrowserOpen(); break;
         case T::Opds:      onOpdsBrowserOpen(); break;
@@ -411,18 +412,20 @@ void HomeActivity::loop() {
     if (menuPage == 1) {
       if (menuIndex == 0) {
         onFileBrowserOpen();
+      } else if (menuIndex == 1) {
+        onFileTransferOpen();
       } else if (hasOpdsServers) {
-        if (menuIndex == 1) {
+        if (menuIndex == 2) {
           onOpdsBrowserOpen();
-        } else if (menuIndex == 2) {
+        } else if (menuIndex == 3) {
           onSettingsOpen();
-        } else if (hasPlugins && menuIndex == 3) {
+        } else if (hasPlugins && menuIndex == 4) {
           onPluginsOpen();
         }
       } else {
-        if (menuIndex == 1) {
+        if (menuIndex == 2) {
           onSettingsOpen();
-        } else if (hasPlugins && menuIndex == 2) {
+        } else if (hasPlugins && menuIndex == 3) {
           onPluginsOpen();
         }
       }
@@ -444,7 +447,7 @@ void HomeActivity::loop() {
         onBookmarksOpen();
         break;
       case 4:
-        onFileTransferOpen();
+        onRepositoryOpen();
         break;
       default:
         break;
@@ -841,8 +844,8 @@ void HomeActivity::render(RenderLock&&) {
   std::vector<UIIcon> menuIcons;
 
 if (menuPage == 0) {
-    menuItems = {"AO3 Fanfiction", "Dashboard", tr(STR_LIBRARY), "AO3 Bookmarks", tr(STR_FILE_TRANSFER)};
-    menuIcons = {Ao3Library, Recent, Library, BookmarkHeart, Transfer};
+    menuItems = {"AO3 Fanfiction", "Dashboard", tr(STR_LIBRARY), "AO3 Bookmarks", "AO3 Repository"};
+    menuIcons = {Ao3Library, Recent, Library, BookmarkHeart, Ao3Library};
     if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
       menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
       menuIcons.insert(menuIcons.begin(), Book);
@@ -856,6 +859,8 @@ if (menuPage == 0) {
     }
     menuItems.push_back(tr(STR_BROWSE_FILES));
     menuIcons.push_back(Folder);
+    menuItems.push_back(tr(STR_FILE_TRANSFER));
+    menuIcons.push_back(Transfer);
     if (hasOpdsServers) {
       menuItems.push_back("OPDS Browser");
       menuIcons.push_back(OpdsBrowser);
@@ -982,5 +987,7 @@ void HomeActivity::onOpdsBrowserOpen() { activityManager.goToBrowser(); }
 void HomeActivity::onAo3LibraryOpen() { activityManager.goToAo3Library(); }
 
 void HomeActivity::onBookmarksOpen() { activityManager.goToAo3Library(0, Ao3LibraryMode::BOOKMARKS); }
+
+void HomeActivity::onRepositoryOpen() { activityManager.goToAo3Library(0, Ao3LibraryMode::REPOSITORY); }
 
 void HomeActivity::onPluginsOpen() { activityManager.goToPlugins(hasOpdsServers); }

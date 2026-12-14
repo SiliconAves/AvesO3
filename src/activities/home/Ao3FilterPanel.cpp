@@ -1,4 +1,6 @@
 #include "Ao3FilterPanel.h"
+#include "../../Ao3TagTextSearch.h"
+#include "../../BookStatus.h"
 
 #include <ArduinoJson.h>
 #include <FreeInkUIIcon.h>
@@ -92,7 +94,7 @@ void Ao3FilterPanel::onClearAll() {
   pendingState_.relationshipNoneOnly = false;
   pendingState_.explicitFilter = 0;
   pendingState_.statusMask = 0x07;
-  pendingState_.showFinished = true;
+  pendingState_.readingStatusMask = 0x07;
   if (filterMode_ == FilterMode::FOLDER_TREE) {
     folderTreeFandom_.clear();
     folderTreeRelationship_.clear();
@@ -159,7 +161,7 @@ void Ao3FilterPanel::resetFilter() {
   activeState_.searchIn = 0;
   activeState_.explicitFilter = 0;
   activeState_.statusMask = 0x07;
-  activeState_.showFinished = true;
+  activeState_.readingStatusMask = 0x07;
   activeSavedSearches_.clear();
   pendingSavedSearches_.clear();
   folderTreeFandom_.clear();
@@ -171,6 +173,10 @@ void Ao3FilterPanel::resetFilter() {
 void Ao3FilterPanel::freeMemory() {
   allowedHashes_.clear();
   allowedHashes_.shrink_to_fit();
+  tagAllHashes_.clear();
+  tagAllHashes_.shrink_to_fit();
+  tagOnlyHashes_.clear();
+  tagOnlyHashes_.shrink_to_fit();
   pickerItems_.clear();
   pickerItems_.shrink_to_fit();
   pendingSavedSearches_.clear();
@@ -191,7 +197,7 @@ void Ao3FilterPanel::loadState() {
   activeState_.searchIn = 0;
   activeState_.explicitFilter = 0;
   activeState_.statusMask = 0x07;
-  activeState_.showFinished = true;
+  activeState_.readingStatusMask = 0x07;
   // Bookmarks default to newest-bookmarked first; the regular library stays alphabetical.
   const bool bookmarks = (mode_ == Ao3LibraryMode::BOOKMARKS);
   activeState_.sortMode = bookmarks ? SortMode::DATE_ADDED : SortMode::ALPHABETIC;
@@ -213,7 +219,12 @@ void Ao3FilterPanel::loadState() {
   if (activeState_.explicitFilter > 2) activeState_.explicitFilter = 0;
   const uint8_t savedStatus = doc["statusMask"] | 0x07;
   activeState_.statusMask = (savedStatus & 0x07) ? (savedStatus & 0x07) : 0x07;
-  activeState_.showFinished = doc["showFinished"] | true;
+  if (doc["readingStatusMask"].is<uint8_t>()) {
+    const uint8_t readingMask = doc["readingStatusMask"] | 0x07;
+    activeState_.readingStatusMask = (readingMask & 0x07) ? (readingMask & 0x07) : 0x07;
+  } else {
+    activeState_.readingStatusMask = (doc["showFinished"] | true) ? 0x07 : 0x03;
+  }
   activeState_.sortMode = static_cast<SortMode>(doc["sortMode"] | 0);
   activeState_.ascending = doc["ascending"] | true;
 
@@ -251,7 +262,7 @@ void Ao3FilterPanel::saveState() const {
   doc["relationshipNoneOnly"] = activeState_.relationshipNoneOnly;
   doc["explicitFilter"] = activeState_.explicitFilter;
   doc["statusMask"] = activeState_.statusMask;
-  doc["showFinished"] = activeState_.showFinished;
+  doc["readingStatusMask"] = activeState_.readingStatusMask;
   doc["sortMode"] = static_cast<uint8_t>(activeState_.sortMode);
   doc["ascending"] = activeState_.ascending;
   doc["filterMode"] = static_cast<uint8_t>(filterMode_);
@@ -333,6 +344,18 @@ void Ao3FilterPanel::buildSearchFilters(std::vector<SearchFilter>& out) const {
 }
 
 FilterHashes Ao3FilterPanel::prepareForRebuild() {
+  tagAllHashes_.clear();
+  tagOnlyHashes_.clear();
+  std::vector<SearchFilter> filters;
+  buildSearchFilters(filters);
+  for (const auto& filter : filters) {
+    if (!filter.active()) continue;
+    if (filter.fields == SEARCH_ALL) {
+      Ao3TagTextSearch::collectMatches(filter.needle, tagAllHashes_);
+    } else if (filter.fields == SEARCH_TAGS) {
+      Ao3TagTextSearch::collectMatches(filter.needle, tagOnlyHashes_);
+    }
+  }
   if (filterMode_ == FilterMode::FOLDER_TREE && allowedHashes_.empty() && !ao3Folder_.empty()) {
     if (activeState_.fandom[0] != '\0') {
       std::string scanPath = ao3Folder_;
@@ -382,14 +405,81 @@ bool Ao3FilterPanel::passesFilter(const ViewEntry& v, const FilterHashes& h) con
     if (!(h.statusMask & entryBit)) return false;
   }
 
-  if (!h.showFinished && (v.flags & 0x02)) {
-    return false;
+  if (h.readingStatusMask != 0x07) {
+    uint8_t category = v.flags & AO3_FLAG_READING_CATEGORY_MASK;
+    if (category == AO3_READING_CATEGORY_UNKNOWN) {
+      const std::string progress = "/.crosspoint/epub_" + std::to_string(v.cacheHash) +
+                                   "/progress.bin";
+      HalFile file;
+      uint8_t bytes[11] = {};
+      int count = 0;
+      if (Storage.openFileForRead("AO3F", progress, file)) {
+        count = file.read(bytes, sizeof(bytes));
+        file.close();
+      }
+      BookStatus status = (v.flags & AO3_FLAG_FINISHED) ? BookStatus::FINISHED
+                                                        : BookStatus::START;
+      if (count == 7) status = static_cast<BookStatus>(bytes[6]);
+      else if (count == 11) status = static_cast<BookStatus>(bytes[10]);
+      if (status == BookStatus::READING || status == BookStatus::WAITING_FOR_CHAPTER ||
+          status == BookStatus::NEW_CHAPTER_AVAILABLE) {
+        category = AO3_READING_CATEGORY_READING;
+      } else if (status == BookStatus::FINISHED) {
+        category = AO3_READING_CATEGORY_FINISHED;
+      } else {
+        category = AO3_READING_CATEGORY_UNREAD;
+      }
+    }
+    const uint8_t bit = category == AO3_READING_CATEGORY_FINISHED
+                            ? 0x04
+                            : (category == AO3_READING_CATEGORY_READING ? 0x02 : 0x01);
+    if (!(h.readingStatusMask & bit)) return false;
   }
 
   return true;
 }
 
-void Ao3FilterPanel::sortEntries(std::vector<ViewEntry>& entries) const {
+bool Ao3FilterPanel::matchesSearch(const CompactIndexRecord& rec,
+                                   const std::vector<SearchFilter>& filters) const {
+  bool hasAll = false, matchedAll = false;
+  bool hasTitle = false, matchedTitle = false;
+  bool hasAuthor = false, matchedAuthor = false;
+  bool hasSeries = false, matchedSeries = false;
+  bool hasTags = false, matchedTags = false;
+  const bool allTagMatch = std::binary_search(tagAllHashes_.begin(), tagAllHashes_.end(), rec.cacheHash);
+  const bool tagOnlyMatch = std::binary_search(tagOnlyHashes_.begin(), tagOnlyHashes_.end(), rec.cacheHash);
+  for (const auto& filter : filters) {
+    if (!filter.active()) continue;
+    switch (filter.fields) {
+      case SEARCH_ALL:
+        hasAll = true;
+        if (filter.matches(rec) || allTagMatch) matchedAll = true;
+        break;
+      case SEARCH_TITLE:
+        hasTitle = true;
+        if (filter.matches(rec)) matchedTitle = true;
+        break;
+      case SEARCH_AUTHOR:
+        hasAuthor = true;
+        if (filter.matches(rec)) matchedAuthor = true;
+        break;
+      case SEARCH_SERIES:
+        hasSeries = true;
+        if (filter.matches(rec)) matchedSeries = true;
+        break;
+      case SEARCH_TAGS:
+        hasTags = true;
+        if (tagOnlyMatch) matchedTags = true;
+        break;
+    }
+  }
+  return (!hasAll || matchedAll) && (!hasTitle || matchedTitle) &&
+         (!hasAuthor || matchedAuthor) && (!hasSeries || matchedSeries) &&
+         (!hasTags || matchedTags);
+}
+
+void Ao3FilterPanel::sortEntries(
+    std::vector<ViewEntry, PsramAllocator<ViewEntry>>& entries) const {
   switch (activeState_.sortMode) {
     case SortMode::ALPHABETIC:
       std::sort(entries.begin(), entries.end(), [&](const ViewEntry& a, const ViewEntry& b) {
@@ -877,7 +967,7 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::activateOverlayRow(int row) {
     const bool ratingStatusChanged =
         previous.explicitFilter != activeState_.explicitFilter ||
         prevStatus != activeState_.statusMask ||
-        previous.showFinished != activeState_.showFinished;
+        previous.readingStatusMask != activeState_.readingStatusMask;
 
     const bool fandomChanged =
         strcmp(previous.fandom, activeState_.fandom) != 0 ||
@@ -1023,7 +1113,8 @@ void Ao3FilterPanel::buildOverlayScreen(UiAppHost::UiScreen& screen) {
     }
 
     if (inChipsMode) {
-      static constexpr const char* kChipLabels[kChipCount] = {"All", "Title", "Author", "Series"};
+      static constexpr const char* kChipLabels[kChipCount] = {
+          "All", "Title", "Author", "Series", "Tags"};
       const int pillY = barY + 4;
       const int pillH = barH - 8;
 
@@ -1085,7 +1176,7 @@ void Ao3FilterPanel::buildOverlayScreen(UiAppHost::UiScreen& screen) {
                       fui::Paint::solid(clearPill ? fui::Color::White : fui::Color::Black));
 
         static constexpr const char* kScopePrefixes[kChipCount] = {
-            "", "[Title] ", "[Author] ", "[Series] "};
+            "", "[Title] ", "[Author] ", "[Series] ", "[Tags] "};
         char combined[160];
         size_t pos = 0;
         combined[0] = '\0';
@@ -1141,7 +1232,7 @@ void Ao3FilterPanel::buildOverlayScreen(UiAppHost::UiScreen& screen) {
                     ACTION_OVERLAY_BAR_ZONE, static_cast<int16_t>(BarFocus::Clear));
       } else {
         target.text(makeRect(textX, barY, (barX + barW - 12) - textX, barH),
-                    "Search Title, Author or Series", bodyStyle);
+                    "Search Title, Author, Series or Tags", bodyStyle);
         registerHit(makeRect(barX, barY, barW, barH), ACTION_OVERLAY_ROW, kRowSearch);
       }
     }
@@ -1271,9 +1362,15 @@ void Ao3FilterPanel::buildOverlayScreen(UiAppHost::UiScreen& screen) {
     if (statusBits & 0x02) appendPart("WIPs");
     if (statusBits & 0x04) appendPart("One-Shots");
   }
-  if (!pendingState_.showFinished) {
-    if (!rsVal.empty()) rsVal += ", ";
-    rsVal += "Hide Finished";
+  const uint8_t readingBits = pendingState_.readingStatusMask & 0x07;
+  if (readingBits != 0 && readingBits != 0x07) {
+    auto appendReading = [&](const char* part) {
+      if (!rsVal.empty()) rsVal += ", ";
+      rsVal += part;
+    };
+    if (readingBits & 0x01) appendReading("Unread");
+    if (readingBits & 0x02) appendReading("Reading");
+    if (readingBits & 0x04) appendReading("Finished");
   }
   std::string rsDisplay = getTruncatedValue(rsVal.c_str());
   drawOverlayRow(kRowRatingStatus, "Rating & Status", rsDisplay.c_str());
@@ -1452,16 +1549,19 @@ void Ao3FilterPanel::buildFandomList(std::vector<std::string>& out) const {
   f.read(&version, 1);
   f.read((uint8_t*)&recordCount, 2);
 
-  if (memcmp(magic, "AO3X", 4) != 0 || recordCount > MAX_LIBRARY_BOOKS) {
+  const uint64_t requiredSize = static_cast<uint64_t>(INDEX_HEADER_SIZE) +
+                                static_cast<uint64_t>(recordCount) * sizeof(CompactIndexRecord);
+  if (memcmp(magic, "AO3X", 4) != 0 || version != 1 || f.fileSize64() < requiredSize) {
     f.close();
     return;
   }
 
-  // Skip remaining header bytes (nextSequence [4] + reserved [1] = 5 bytes)
-  f.seek(12);
+  // Over-capacity indexes remain browsable but only the device-safe prefix is loaded.
+  f.seek(INDEX_HEADER_SIZE);
 
   CompactIndexRecord rec;
-  for (uint16_t i = 0; i < recordCount; i++) {
+  const uint16_t recordsToRead = std::min<uint16_t>(recordCount, MAX_LIBRARY_BOOKS);
+  for (uint16_t i = 0; i < recordsToRead; i++) {
     if (f.read((uint8_t*)&rec, sizeof(rec)) != sizeof(rec)) break;
     if (rec.flags & 0x01 || rec.fandom[0] == '\0') continue;
     if (Ao3TagMergeStore::isSubFandom(fnv1a(rec.fandom))) continue;
@@ -1526,15 +1626,18 @@ void Ao3FilterPanel::buildRelationshipList(const char* fandom, std::vector<std::
   f.read(&version, 1);
   f.read((uint8_t*)&recordCount, 2);
 
-  if (memcmp(magic, "AO3X", 4) != 0 || recordCount > MAX_LIBRARY_BOOKS) {
+  const uint64_t requiredSize = static_cast<uint64_t>(INDEX_HEADER_SIZE) +
+                                static_cast<uint64_t>(recordCount) * sizeof(CompactIndexRecord);
+  if (memcmp(magic, "AO3X", 4) != 0 || version != 1 || f.fileSize64() < requiredSize) {
     f.close();
     return;
   }
 
-  f.seek(12);
+  f.seek(INDEX_HEADER_SIZE);
 
   CompactIndexRecord rec;
-  for (uint16_t i = 0; i < recordCount; i++) {
+  const uint16_t recordsToRead = std::min<uint16_t>(recordCount, MAX_LIBRARY_BOOKS);
+  for (uint16_t i = 0; i < recordsToRead; i++) {
     if (f.read((uint8_t*)&rec, sizeof(rec)) != sizeof(rec)) break;
     if (rec.flags & 0x01) continue;
     if (strcmp(rec.fandom, fandom) != 0) continue;
@@ -1575,6 +1678,9 @@ void Ao3FilterPanel::closePicker() {
   if (state_ == State::RATING_STATUS_PICKER) {
     if ((pendingState_.statusMask & 0x07) == 0) {
       pendingState_.statusMask = 0x07;
+    }
+    if ((pendingState_.readingStatusMask & 0x07) == 0) {
+      pendingState_.readingStatusMask = 0x07;
     }
     overlayRowIndex_ = nextSelectableRow(overlayRowIndex_, +1);
   } else if (state_ == State::SAVED_SEARCH_PICKER) {
@@ -1621,28 +1727,32 @@ void Ao3FilterPanel::launchPicker(State newState, int targetSelectedIndex) {
 }
 
 void Ao3FilterPanel::syncRatingStatusItems() {
-  if (pickerRowItems_.size() != 6) return;
+  if (pickerRowItems_.size() != 8) return;
   pickerRowItems_[0].toggleChecked = (pendingState_.explicitFilter == 1);
   pickerRowItems_[1].toggleChecked = (pendingState_.explicitFilter == 2);
   pickerRowItems_[2].toggleChecked = (pendingState_.statusMask & 0x01) != 0;
   pickerRowItems_[3].toggleChecked = (pendingState_.statusMask & 0x02) != 0;
   pickerRowItems_[4].toggleChecked = (pendingState_.statusMask & 0x04) != 0;
-  pickerRowItems_[5].toggleChecked = pendingState_.showFinished;
+  pickerRowItems_[5].toggleChecked = (pendingState_.readingStatusMask & 0x01) != 0;
+  pickerRowItems_[6].toggleChecked = (pendingState_.readingStatusMask & 0x02) != 0;
+  pickerRowItems_[7].toggleChecked = (pendingState_.readingStatusMask & 0x04) != 0;
 }
 
 void Ao3FilterPanel::launchRatingStatusPicker() {
-  static constexpr const char* kLabels[6] = {
+  static constexpr const char* kLabels[8] = {
       "Explicit Only",
       "Exclude Explicit",
       "Completed",
       "WIPs",
       "One-Shots",
-      "Show Finished Reading",
+      "Unread",
+      "Reading",
+      "Finished",
   };
-  pickerItems_.assign(kLabels, kLabels + 6);
+  pickerItems_.assign(kLabels, kLabels + 8);
   pickerRowItems_.clear();
-  pickerRowItems_.resize(6);
-  for (int i = 0; i < 6; ++i) {
+  pickerRowItems_.resize(8);
+  for (int i = 0; i < 8; ++i) {
     pickerRowItems_[i].label = kLabels[i];
     pickerRowItems_[i].actionValue = static_cast<int16_t>(i);
     pickerRowItems_[i].toggle = true;
@@ -1705,6 +1815,7 @@ void Ao3FilterPanel::launchSavedSearchPicker() {
         case 3: pickerRowItems_[i].sectionHeading = "Series"; break;
         case 1: pickerRowItems_[i].sectionHeading = "Title"; break;
         case 0: pickerRowItems_[i].sectionHeading = "All"; break;
+        case 4: pickerRowItems_[i].sectionHeading = "Additional Tags"; break;
         default: pickerRowItems_[i].sectionHeading = nullptr; break;
       }
     }
@@ -1747,9 +1858,13 @@ void Ao3FilterPanel::confirmPickerSelection(int selectedIndex) {
     } else if (selectedIndex == 4) {
       pendingState_.statusMask ^= 0x04;
     } else if (selectedIndex == 5) {
-      pendingState_.showFinished = !pendingState_.showFinished;
+      pendingState_.readingStatusMask ^= 0x01;
+    } else if (selectedIndex == 6) {
+      pendingState_.readingStatusMask ^= 0x02;
+    } else if (selectedIndex == 7) {
+      pendingState_.readingStatusMask ^= 0x04;
     }
-    if (selectedIndex >= 0 && selectedIndex < 6) {
+    if (selectedIndex >= 0 && selectedIndex < 8) {
       pickerNav_.selected = selectedIndex;
     }
     syncRatingStatusItems();

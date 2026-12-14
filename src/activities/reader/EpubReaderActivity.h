@@ -28,6 +28,7 @@ class EpubReaderActivity final : public ReaderActivity {
   int currentSpineIndex = 0;
   int nextPageNumber = 0;
   BookStatus currentStatus = BookStatus::START;
+  BookStatus indexedStatus = static_cast<BookStatus>(0xFF);
   std::optional<uint16_t> pendingPageJump;
   std::string pendingAnchor;
 

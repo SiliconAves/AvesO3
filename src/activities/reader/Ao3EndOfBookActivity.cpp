@@ -128,10 +128,14 @@ Ao3EndOfBookActivity::Ao3EndOfBookActivity(GfxRenderer& renderer, MappedInputMan
 
 void Ao3EndOfBookActivity::buildActiveRows() {
   activeRows.clear();
-  isBookmarked = Ao3Paths::isInBookmarks(bookPath);
-  libraryMode = isBookmarked ? Ao3LibraryMode::BOOKMARKS : Ao3LibraryMode::REGULAR;
-  // Bookmarks live under /read too, so only the plain read folder counts as archived.
-  const bool archived = Ao3ArchiveHelper::isInReadFolder(bookPath) && !isBookmarked;
+  isBookmarked = Ao3ArchiveHelper::isBookmarked(bookPath);
+  inRepository = Ao3ArchiveHelper::isInRepository(bookPath);
+  libraryMode = isBookmarked ? Ao3LibraryMode::BOOKMARKS
+                             : (inRepository ? Ao3LibraryMode::REPOSITORY
+                                             : Ao3LibraryMode::REGULAR);
+  const bool archived = Ao3ArchiveHelper::isInReadFolder(bookPath) &&
+                        !Ao3Paths::isInBookmarks(bookPath) &&
+                        !Ao3Paths::isInRepositoryFolder(bookPath);
   activeRows.push_back(ROW_GO_HOME);
   activeRows.push_back(ROW_AO3_PAGE);
   if (!seriesName.empty()) {
@@ -140,30 +144,38 @@ void Ao3EndOfBookActivity::buildActiveRows() {
   if (!isCompleted) {
     activeRows.push_back(ROW_UPDATE);
   }
-    if (!archived) {
+  if (currentStatus != BookStatus::FINISHED) activeRows.push_back(ROW_FINISHED);
+  if (!archived) {
     activeRows.push_back(ROW_BOOKMARK);
-    activeRows.push_back(ROW_ARCHIVE);  // shown greyed out while bookmarked
+    activeRows.push_back(ROW_ARCHIVE);
+    activeRows.push_back(ROW_MOVE_READ);
   }
 }
 
 bool Ao3EndOfBookActivity::isRowEnabled(int index) const {
-  // Archive is unavailable while bookmarked: both live under /read.
-  return !(activeRows[index] == ROW_ARCHIVE && isBookmarked);
+  return index >= 0 && index < static_cast<int>(activeRows.size());
 }
 
 void Ao3EndOfBookActivity::loadBookInfo() {
-  // The reader normally passes these in; only open the epub if it didn't.
-  if (!bookTitle.empty()) return;
   auto epub = std::make_unique<Epub>(bookPath, "/.crosspoint");
-  if (epub->load(false, true)) {
-    bookTitle = epub->getTitle();
-    bookAuthor = epub->getAuthor();
+  if (bookTitle.empty() && epub->load(false, true)) {
+      bookTitle = epub->getTitle();
+      bookAuthor = epub->getAuthor();
+  }
+  HalFile progress;
+  uint8_t data[11] = {};
+  if (Storage.openFileForRead("AO3E", epub->getCachePath() + "/progress.bin", progress)) {
+    const int count = progress.read(data, sizeof(data));
+    progress.close();
+    if (count == 7) currentStatus = static_cast<BookStatus>(data[6]);
+    else if (count == 11) currentStatus = static_cast<BookStatus>(data[10]);
   }
 }
 
 void Ao3EndOfBookActivity::onEnter() {
   enterMs = millis();
   loadBookInfo();
+  buildActiveRows();
   UiListActivity::onEnter();
   requestUpdate(true);
 }
@@ -213,8 +225,8 @@ void Ao3EndOfBookActivity::buildScreen(UiScreen& uiScreen) {
   hintStyle.align = fui::TextAlign::Center;
   hintStyle.maxLines = 1;
 
-  fui::TextStyle bannerStyle = theme.smallText;  // 8pt regular, left aligned
-  bannerStyle.align = fui::TextAlign::Left;
+  fui::TextStyle bannerStyle = theme.bodyText;  // larger, centered reminder
+  bannerStyle.align = fui::TextAlign::Center;
   bannerStyle.maxLines = 3;
 
   auto iconFor = [this](int i) -> fui::BitmapRef {
@@ -223,8 +235,10 @@ void Ao3EndOfBookActivity::buildScreen(UiScreen& uiScreen) {
       case ROW_AO3_PAGE: return fui::bitmapFromIcon(icon_ao3_page_32);
       case ROW_SERIES:   return fui::bitmapFromIcon(icon_series_fic_32);
       case ROW_UPDATE:   return fui::bitmapFromIcon(icon_update_fic_32);
+      case ROW_FINISHED: return fui::bitmapFromIcon(icon_archive_fic_32);
       case ROW_BOOKMARK: return fui::bitmapFromIcon(isBookmarked ? icon_bookmarkremove_fic_32 : icon_bookmark_fic_32);
       case ROW_ARCHIVE:  return fui::bitmapFromIcon(icon_archive_fic_32);
+      case ROW_MOVE_READ:return fui::bitmapFromIcon(icon_archive_fic_32);
     }
     return {};
   };
@@ -240,14 +254,6 @@ void Ao3EndOfBookActivity::buildScreen(UiScreen& uiScreen) {
   const fui::Size bannerText = fui::measureWrappedText(
       target, kKudosText, bannerStyle, static_cast<int16_t>(bannerArea.width - bannerPad.left - bannerPad.right));
   const int16_t bannerHeight = static_cast<int16_t>(bannerText.height + bannerPad.top + bannerPad.bottom);
-
-  const fui::Rect bottomRect = uiScreen.takeBottom(bannerHeight);
-  const fui::Rect bannerBox{bannerArea.x, bottomRect.y, bannerArea.width, bannerHeight};
-
-  const fui::Paint borderPaint = fui::Paint::solid(fui::Color::Black);
-  target.fill(bannerBox, fui::Paint::dither(fui::Color::LightGray), BUTTON_RADIUS);
-  target.stroke(bannerBox, borderPaint, 1, BUTTON_RADIUS);
-  target.text(bannerBox.inset(bannerPad), kKudosText, bannerStyle);
 
   // --- Measure every block first so the free space can be split evenly ---
   const fui::Rect topArea =
@@ -286,8 +292,10 @@ void Ao3EndOfBookActivity::buildScreen(UiScreen& uiScreen) {
       case ROW_AO3_PAGE: return "AO3 Page";
       case ROW_SERIES:   return "Series";
       case ROW_UPDATE:   return "Update";
+      case ROW_FINISHED: return "Mark Finished";
       case ROW_BOOKMARK: return isBookmarked ? "Remove B." : "Bookmark";
-      case ROW_ARCHIVE:  return "Archive";
+      case ROW_ARCHIVE:  return inRepository ? "Undo Archive" : "Archive";
+      case ROW_MOVE_READ:return "Move to Read";
       case ROW_GO_HOME:  return "Go Home";
     }
     return "";
@@ -321,13 +329,12 @@ void Ao3EndOfBookActivity::buildScreen(UiScreen& uiScreen) {
   }
   const int16_t topBlockBottom = y;
 
-  // Status block and buttons share the space between the author line and the
-  // banner: three equal gaps puts the status block midway between the title
-  // block and the buttons, and the buttons midway between the status block
-  // and the banner.
-  int16_t freeSpace = static_cast<int16_t>(bannerBox.y - topBlockBottom - statusBlockH - buttonsH);
+  // Status, reminder, then Go Home/actions. The reminder intentionally sits
+  // between the end-of-book message and the first action.
+  int16_t freeSpace = static_cast<int16_t>(body.y + body.height - topBlockBottom -
+                                           statusBlockH - bannerHeight - buttonsH);
   if (freeSpace < 0) freeSpace = 0;
-  const int16_t gap = static_cast<int16_t>(freeSpace / 3);
+  const int16_t gap = static_cast<int16_t>(freeSpace / 4);
 
   // --- Status block ---
   y = static_cast<int16_t>(topBlockBottom + gap);
@@ -339,8 +346,16 @@ void Ao3EndOfBookActivity::buildScreen(UiScreen& uiScreen) {
     drawLine(kHintLine2, hintStyle, hintLineH, 0);
   }
 
+  // --- Kudos reminder ---
+  const fui::Rect bannerBox{bannerArea.x, static_cast<int16_t>(y + gap), bannerArea.width,
+                            bannerHeight};
+  const fui::Paint borderPaint = fui::Paint::solid(fui::Color::Black);
+  target.fill(bannerBox, fui::Paint::dither(fui::Color::LightGray), BUTTON_RADIUS);
+  target.stroke(bannerBox, borderPaint, 1, BUTTON_RADIUS);
+  target.text(bannerBox.inset(bannerPad), kKudosText, bannerStyle);
+
   // --- Buttons ---
-  int16_t btnY = static_cast<int16_t>(topBlockBottom + gap + statusBlockH + gap);
+  int16_t btnY = static_cast<int16_t>(bannerBox.y + bannerBox.height + gap);
   const int16_t startX = static_cast<int16_t>(body.x + (body.width - btnWidth) / 2);
 
   fui::StyleSet buttonStyles = fui::outlinedButtonStyles(BUTTON_RADIUS);
@@ -476,38 +491,72 @@ void Ao3EndOfBookActivity::activateIndex(int index) {
                 firstNewChapter -= 1;
               }
               EpubReaderUtils::saveProgress(*epub, firstNewChapter, 0, spineCount, std::nullopt, BookStatus::NEW_CHAPTER_AVAILABLE);
+              Ao3Librarian::setRecordStatus(path, static_cast<uint8_t>(BookStatus::NEW_CHAPTER_AVAILABLE));
+              currentStatus = BookStatus::NEW_CHAPTER_AVAILABLE;
             } else {
               if (ao3Res.updateFound) {
                 EpubReaderUtils::saveProgress(*epub, spineCount, 0, spineCount, std::nullopt, BookStatus::NEW_CHAPTER_AVAILABLE);
+                Ao3Librarian::setRecordStatus(path, static_cast<uint8_t>(BookStatus::NEW_CHAPTER_AVAILABLE));
+                currentStatus = BookStatus::NEW_CHAPTER_AVAILABLE;
               } else {
                 EpubReaderUtils::saveProgress(*epub, spineCount, 0, spineCount, std::nullopt, BookStatus::WAITING_FOR_CHAPTER);
+                Ao3Librarian::setRecordStatus(path, static_cast<uint8_t>(BookStatus::WAITING_FOR_CHAPTER));
+                currentStatus = BookStatus::WAITING_FOR_CHAPTER;
               }
             }
           } else {
             EpubReaderUtils::saveProgress(*epub, spineCount, 0, spineCount, std::nullopt, BookStatus::WAITING_FOR_CHAPTER);
+            Ao3Librarian::setRecordStatus(path, static_cast<uint8_t>(BookStatus::WAITING_FOR_CHAPTER));
+            currentStatus = BookStatus::WAITING_FOR_CHAPTER;
           }
-          activityManager.goHome();
+          buildActiveRows();
+          requestUpdate(true);
         });
       break;
     }
 
+    case ROW_FINISHED: {
+      auto epub = std::make_unique<Epub>(bookPath, "/.crosspoint");
+      if (epub->load(false, true)) {
+        EpubReaderUtils::saveProgress(*epub, spineCountBeforeDownload, 0,
+                                      spineCountBeforeDownload, std::nullopt,
+                                      BookStatus::FINISHED);
+        Ao3Librarian::setRecordStatus(bookPath, static_cast<uint8_t>(BookStatus::FINISHED));
+        currentStatus = BookStatus::FINISHED;
+        buildActiveRows();
+      }
+      requestUpdate(true);
+      break;
+    }
+
     case ROW_ARCHIVE: {
-      // Same flow as "Move to Read Folder" in BookActionActivity.
-      auto handler = [this](const ActivityResult& res) {
-        if (res.isCancelled) {
-          requestUpdate(true);
-          return;
-        }
-        if (Ao3ArchiveHelper::archiveFic(bookPath).empty()) {  // empty = move failed
-          requestUpdate(true);
-          return;
-        }
-        // The fic left the library, so this screen has nothing left to show.
-        returnToLibraryOrBrowser();
-      };
-      startActivityForResult(std::make_unique<ConfirmationActivity>(renderer, mappedInput, "Move to Read Folder?",
-                                                                    "The fic will leave the AO3 Library."),
-                             handler);
+      const bool wasInRepository = inRepository;
+      const std::string newPath = wasInRepository
+                                      ? Ao3ArchiveHelper::removeFromRepository(bookPath)
+                                      : Ao3ArchiveHelper::moveToRepository(bookPath);
+      if (!newPath.empty()) {
+        const bool moved = newPath != bookPath;
+        bookPath = newPath;
+        fileMoved = fileMoved || moved;
+        buildActiveRows();
+        GUI.drawPopup(renderer, wasInRepository ? "Returned to AO3 Library"
+                                                : "Moved to AO3 Repository");
+        delay(600);
+      }
+      requestUpdate(true);
+      break;
+    }
+
+    case ROW_MOVE_READ: {
+      const std::string newPath = Ao3ArchiveHelper::archiveFic(bookPath);
+      if (!newPath.empty()) {
+        bookPath = newPath;
+        fileMoved = true;
+        buildActiveRows();
+        GUI.drawPopup(renderer, "Moved to Read Folder");
+        delay(600);
+      }
+      requestUpdate(true);
       break;
     }
 
@@ -526,9 +575,9 @@ void Ao3EndOfBookActivity::activateIndex(int index) {
         if (!newPath.empty()) {
           GUI.drawPopup(renderer, wasBookmarked ? "Bookmark Removed" : "Fic Bookmarked");
           delay(800);
-          // Follow the file and refresh the rows: the heart flips, Archive greys out or re-enables.
+          const bool moved = newPath != bookPath;
           bookPath = newPath;
-          fileMoved = true;
+          fileMoved = fileMoved || moved;
           buildActiveRows();
         }
       }

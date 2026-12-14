@@ -11,6 +11,7 @@
 #include "../../Ao3ViewEntry.h"
 #include "../../components/UiAppHost.h"
 #include "../../util/ButtonNavigator.h"
+#include "../../util/PsramAllocator.h"
 #include "Ao3LibrarySettingsActivity.h"
 
 struct FilterHashes {
@@ -21,7 +22,7 @@ struct FilterHashes {
   bool relationshipNoneOnly;
   uint8_t explicitFilter;
   uint8_t statusMask;
-  bool showFinished;
+  uint8_t readingStatusMask;
 };
 
 inline FilterHashes computeFilterHashes(const SortFilterState& state) {
@@ -33,7 +34,8 @@ inline FilterHashes computeFilterHashes(const SortFilterState& state) {
   h.relationshipNoneOnly = state.relationshipNoneOnly;
   h.explicitFilter = state.explicitFilter;
   h.statusMask = (state.statusMask & 0x07) ? (state.statusMask & 0x07) : 0x07;
-  h.showFinished = state.showFinished;
+  h.readingStatusMask = (state.readingStatusMask & 0x07) ?
+                            (state.readingStatusMask & 0x07) : 0x07;
   return h;
 }
 
@@ -54,10 +56,14 @@ class Ao3FilterPanel {
         mappedInput_(mappedInput),
         uiHost_(renderer),
         mode_(mode),
-        indexPath_(mode == Ao3LibraryMode::BOOKMARKS ? Ao3Paths::BOOKMARKS_INDEX
-                                                     : Ao3Paths::MAIN_INDEX),
-        statePath_(mode == Ao3LibraryMode::BOOKMARKS ? Ao3Paths::BOOKMARKS_SORT_STATE
-                                                     : Ao3Paths::MAIN_SORT_STATE) {}
+        indexPath_(mode == Ao3LibraryMode::BOOKMARKS
+                       ? Ao3Paths::BOOKMARKS_INDEX
+                       : (mode == Ao3LibraryMode::REPOSITORY ? Ao3Paths::REPOSITORY_INDEX
+                                                             : Ao3Paths::MAIN_INDEX)),
+        statePath_(mode == Ao3LibraryMode::BOOKMARKS
+                       ? Ao3Paths::BOOKMARKS_SORT_STATE
+                       : (mode == Ao3LibraryMode::REPOSITORY ? Ao3Paths::REPOSITORY_SORT_STATE
+                                                             : Ao3Paths::MAIN_SORT_STATE)) {}
 
   // Lifecycle & persistence
   void configure(FilterMode mode, const std::string& ao3Folder);
@@ -95,13 +101,15 @@ class Ao3FilterPanel {
   bool hasActiveFilter() const { return activeState_.fandom[0] != '\0'; }
   bool hasActiveRatingStatusFilter() const {
     return activeState_.explicitFilter != 0 || (activeState_.statusMask & 0x07) != 0x07 ||
-           !activeState_.showFinished;
+           (activeState_.readingStatusMask & 0x07) != 0x07;
   }
 
   // Filtering & sorting helpers for Ao3LibraryActivity::viewEntries
   FilterHashes prepareForRebuild();
   bool passesFilter(const ViewEntry& v, const FilterHashes& h) const;
-  void sortEntries(std::vector<ViewEntry>& entries) const;
+  bool matchesSearch(const CompactIndexRecord& rec,
+                     const std::vector<SearchFilter>& filters) const;
+  void sortEntries(std::vector<ViewEntry, PsramAllocator<ViewEntry>>& entries) const;
 
   // Input & rendering
   LoopOutcome loop();
@@ -157,7 +165,7 @@ class Ao3FilterPanel {
 
   static constexpr int kOverlayTopY = 48;
   static constexpr int kBarMargin = 20;
-  static constexpr int kChipCount = 4;
+  static constexpr int kChipCount = 5;
   static constexpr PanelRow kRows[kRowCount] = {
       {16, 40},   // kRowSearch
       {109, 34},  // kRowFandom
@@ -216,7 +224,8 @@ class Ao3FilterPanel {
   bool hasPendingFiltersOrSearch() const {
     return pendingState_.fandom[0] != '\0' || pendingState_.relationship[0] != '\0' ||
            pendingState_.relationshipNoneOnly || pendingState_.explicitFilter != 0 ||
-           (pendingState_.statusMask & 0x07) != 0x07 || !pendingState_.showFinished ||
+           (pendingState_.statusMask & 0x07) != 0x07 ||
+           (pendingState_.readingStatusMask & 0x07) != 0x07 ||
            hasPendingSearch();
   }
   bool isRowDisabled(int row) const;
@@ -228,6 +237,8 @@ class Ao3FilterPanel {
   void onClearAll();
 
   std::vector<uint32_t> allowedHashes_;
+  std::vector<uint32_t> tagAllHashes_;
+  std::vector<uint32_t> tagOnlyHashes_;
   int overlayRowIndex_ = kRowFandom;
   BarFocus barFocus_ = BarFocus::None;
   uint8_t chipIndex_ = 0;

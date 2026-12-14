@@ -861,9 +861,11 @@ void setup() {
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_DASHBOARD) {
     activityManager.goToRecentBooks(snapshotTab, snapshotIndex);
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_AO3_LIBRARY) {
-    const auto mode = (snapshotTab == static_cast<int>(Ao3LibraryMode::BOOKMARKS))
+    const auto mode = snapshotTab == static_cast<int>(Ao3LibraryMode::BOOKMARKS)
                           ? Ao3LibraryMode::BOOKMARKS
-                          : Ao3LibraryMode::REGULAR;
+                          : (snapshotTab == static_cast<int>(Ao3LibraryMode::REPOSITORY)
+                                 ? Ao3LibraryMode::REPOSITORY
+                                 : Ao3LibraryMode::REGULAR);
     activityManager.goToAo3Library(snapshotIndex >= 0 ? static_cast<size_t>(snapshotIndex) : 0, mode);
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_SETTINGS) {
     // Back out of the WiFi rows and the user is where they left off, not on Home.

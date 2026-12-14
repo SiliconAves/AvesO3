@@ -9,6 +9,7 @@
 #include <initializer_list>
 #include "Ao3FolderPickerActivity.h"
 #include "Ao3CoverAssignmentActivity.h"
+#include "Ao3RefreshActivity.h"
 #include "components/UITheme.h"
 #include "LibraryBuilder.h"
 #include "fontIds.h"
@@ -29,7 +30,9 @@ constexpr const char* kRowLabels[] = {
   "Merge Similar Tags",
   "Side Button Layout",
   "Customize Fandom Covers",
-  "Library Cleanup"
+  "Move EPUBs on Bookmark/Archive",
+  "Library Cleanup",
+  "Refresh Updated EPUBs"
 };
 }  // namespace
 
@@ -52,6 +55,7 @@ void Ao3LibrarySettingsActivity::loadSettings() {
   filterMode = static_cast<FilterMode>(doc["filterMode"] | 0);
   if (filterMode > FilterMode::FOLDER_TREE) filterMode = FilterMode::AUTOMATIC;
   swapNavButtons = doc["swapNavButtons"] | false;
+  moveEpubOnTransfer = doc["moveEpubOnTransfer"] | false;
   JsonArray arr = doc["excludedFolders"];
   if (!arr.isNull()) {
     for (JsonVariant val : arr) {
@@ -67,6 +71,7 @@ void Ao3LibrarySettingsActivity::saveSettings() {
   doc["autoIndexOnOpen"] = autoIndexOnOpen;
   doc["filterMode"] = static_cast<uint8_t>(filterMode);
   doc["swapNavButtons"] = swapNavButtons;
+  doc["moveEpubOnTransfer"] = moveEpubOnTransfer;
   JsonArray arr = doc["excludedFolders"].to<JsonArray>();
   for (const auto& folder : excludedFolders) {
     arr.add(folder);
@@ -146,7 +151,10 @@ void Ao3LibrarySettingsActivity::doCleanupStart() {
   
   const int mainRemoved = Ao3Librarian::sanitizeIndex(Ao3Paths::MAIN_INDEX);
   const int bookmarksRemoved = Ao3Librarian::sanitizeIndex(Ao3Paths::BOOKMARKS_INDEX);
-  cleanupRemovedCount = (mainRemoved < 0 || bookmarksRemoved < 0) ? -1 : mainRemoved + bookmarksRemoved;
+  const int repositoryRemoved = Ao3Librarian::sanitizeIndex(Ao3Paths::REPOSITORY_INDEX);
+  cleanupRemovedCount = (mainRemoved < 0 || bookmarksRemoved < 0 || repositoryRemoved < 0)
+                            ? -1
+                            : mainRemoved + bookmarksRemoved + repositoryRemoved;
   cleaningUpIndex = false;
   showingCleanupResult = true;
   requestUpdate(true);
@@ -323,9 +331,16 @@ void Ao3LibrarySettingsActivity::activateIndex(int index) {
   } else if (index == 7) {                       
     auto handler = [this](const ActivityResult&) { requestUpdate(true); };
     startActivityForResult(std::make_unique<Ao3CoverAssignmentActivity>(renderer, mappedInput), handler);
-  } else if (index == 8) {                      
+  } else if (index == 8) {
+    moveEpubOnTransfer = !moveEpubOnTransfer;
+    saveSettings();
+    requestUpdate();
+  } else if (index == 9) {
     showingCleanupConfirm = true;
     requestUpdate(true);
+  } else if (index == 10) {
+    auto handler = [this](const ActivityResult&) { requestUpdate(true); };
+    startActivityForResult(std::make_unique<Ao3RefreshActivity>(renderer, mappedInput), handler);
   }
 }
 
@@ -436,6 +451,7 @@ void Ao3LibrarySettingsActivity::buildScreen(UiScreen& uiScreen) {
     if (i == 3) GUI.setCheckboxRow(rowItems[i], autoIndexOnOpen);
     if (i == 4) rowValues[i] = (filterMode == FilterMode::FOLDER_TREE) ? "Folder Tree" : "Automatic";
     if (i == 6) rowValues[i] = swapNavButtons ? "Scroll List" : "Open Panels";
+    if (i == 8) GUI.setCheckboxRow(rowItems[i], moveEpubOnTransfer);
     if (!rowValues[i].empty()) rowItems[i].value = rowValues[i].c_str();
     if (i == 5 && filterMode != FilterMode::AUTOMATIC) rowItems[i].enabled = false;
   }

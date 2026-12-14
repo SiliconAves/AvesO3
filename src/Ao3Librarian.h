@@ -41,7 +41,9 @@ class Ao3Librarian {
    * @param batchState Optional pre-scanned index state for O(1) batch inserts.
    * @return true if successful or if info already exists.
    */
-  static bool scrape(const Epub& epub, bool force = false, BatchIndexState* batchState = nullptr);
+  static bool scrape(const Epub& epub, bool force = false, BatchIndexState* batchState = nullptr,
+                     const std::vector<uint64_t>* excludedWorkIds = nullptr,
+                     bool* skippedByWorkId = nullptr);
 
   /**
    * @brief Reads the library info sidecar if it exists.
@@ -83,7 +85,27 @@ class Ao3Librarian {
    * @brief Marks a record as tombstoned (deleted) in the index.
    */
   static bool tombstoneRecord(const std::string& epubPath);
-    static bool setRecordFinished(const std::string& epubPath, bool finished);
+  static bool setRecordFinished(const std::string& epubPath, bool finished);
+  static bool setRecordStatus(const std::string& epubPath, uint8_t status);
+
+  enum class IndexHealth : uint8_t { MISSING, VALID, OVER_CAPACITY, CORRUPT };
+  struct IndexInfo {
+    IndexHealth health = IndexHealth::MISSING;
+    uint16_t recordCount = 0;
+    uint16_t liveCount = 0;
+    uint32_t nextSequence = 0;
+  };
+
+  static bool inspectIndex(const char* indexPath, IndexInfo& info);
+  static bool isIndexWritable(const char* indexPath);
+  static bool hasLiveHash(const char* indexPath, uint32_t cacheHash);
+  static bool readLiveHash(const char* indexPath, uint32_t cacheHash, CompactIndexRecord& out);
+  static bool tombstoneHash(const char* indexPath, uint32_t cacheHash);
+  static const char* owningIndex(uint32_t cacheHash);
+  static bool transferRecord(uint32_t cacheHash, const char* destinationIndex);
+  static bool readPathForHash(uint32_t cacheHash, std::string& path);
+  static void collectWorkIdHashes(const char* indexPath, std::vector<uint64_t>& out);
+  static bool findWorkId(uint64_t workIdHash, std::string& existingPath, uint64_t& existingSize);
 
   /**
    * @brief Number of live (non-tombstoned) records in an index.
@@ -96,7 +118,8 @@ class Ao3Librarian {
    *        index counts as having room, since writeIndexRecord recreates it.
    */
   static bool hasRoom(const char* indexPath = Ao3Paths::MAIN_INDEX) {
-    return liveCount(indexPath) < MAX_LIBRARY_BOOKS;
+    const int count = liveCount(indexPath);
+    return count >= 0 && count < MAX_LIBRARY_BOOKS && isIndexWritable(indexPath);
   }
 
   /**

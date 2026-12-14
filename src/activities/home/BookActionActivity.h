@@ -22,13 +22,14 @@ class BookActionActivity final : public UiListActivity {
   bool isXtc                   = false;
   bool isAlreadyArchived       = false;
   bool isBookmarked            = false;
+  bool isInRepositoryIndex           = false;
   BookActionMode mode;
   OptionPopup optionPopup;
 
   // Row storage reused by every buildScreen() pass. Building the rows into
   // member storage (instead of local std::vectors) avoids allocator churn on
   // every repaint. FULL mode shows at most 8 rows; 10 leaves headroom.
-  static constexpr int MAX_ROWS = 10;
+  static constexpr int MAX_ROWS = 12;
   freeink::ui::ListItem rowItems[MAX_ROWS];
   std::string rowTitles[MAX_ROWS];  // backing storage for rowItems[i].label
   std::string rowValues[MAX_ROWS];  // backing storage for rowItems[i].value

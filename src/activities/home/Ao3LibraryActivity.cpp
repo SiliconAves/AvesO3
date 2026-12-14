@@ -25,6 +25,7 @@
 #include "../util/KeyboardEntryActivity.h"
 #include "Ao3IndexActivity.h"
 #include "Ao3LibrarySettingsActivity.h"
+#include "Ao3RefreshActivity.h"
 #include "Ao3MarkedForLaterStore.h"
 #include "BookActionActivity.h"
 // Silent restart to Dashboard or AO3 Library, depending on the hint set by the activity that
@@ -192,7 +193,8 @@ void Ao3LibraryActivity::loadPageCache(int page) {
 void Ao3LibraryActivity::loop() {
   // Still loading — loadViewEntries() will flip indexState on first call
   if (indexState == IndexState::UNKNOWN) {
-    if (autoIndexOnOpen_ && !autoIndexLaunched_ && !ao3Folder.empty()) {
+    if (mode_ == Ao3LibraryMode::REGULAR && autoIndexOnOpen_ && !autoIndexLaunched_ &&
+        !ao3Folder.empty()) {
       bool full = false;
       {
         HalFile f;
@@ -236,10 +238,8 @@ void Ao3LibraryActivity::loop() {
         };
 
         // Pass autoFinishIfEmpty = true, headless = true
-        if (mode_ == Ao3LibraryMode::REGULAR) {
-          g_silentReturnHint = {SILENT_TARGET_AO3_LIBRARY, static_cast<uint8_t>(mode_),
-                                static_cast<int16_t>(selectorIndex)};
-        }
+        g_silentReturnHint = {SILENT_TARGET_AO3_LIBRARY, static_cast<uint8_t>(mode_),
+                              static_cast<int16_t>(selectorIndex)};
         startActivityForResult(std::make_unique<Ao3IndexActivity>(
                                    renderer, mappedInput, Ao3IndexMode::DIRECTORY, "", true, true),
                                handler);
@@ -519,11 +519,15 @@ void Ao3LibraryActivity::loop() {
 
     // Up/Down/Left/Right all cycle between the 2 entries
     auto cycleNext = [this] {
-      managePanelRowIndex = (managePanelRowIndex + 1) % 2;
+      managePanelRowIndex = mode_ == Ao3LibraryMode::REGULAR
+                                ? (managePanelRowIndex + 1) % 2
+                                : 0;
       requestUpdate(true);
     };
     auto cyclePrev = [this] {
-      managePanelRowIndex = (managePanelRowIndex + 1) % 2;
+      managePanelRowIndex = mode_ == Ao3LibraryMode::REGULAR
+                                ? (managePanelRowIndex + 1) % 2
+                                : 0;
       requestUpdate(true);
     };
 
@@ -558,13 +562,20 @@ void Ao3LibraryActivity::loop() {
           executeManagePanel = true;
         } else if (ty >= firstRowY + 60 && ty <= firstRowY + 60 + 52) {
           managePanelRowIndex = 1;
-          executeManagePanel = true;
+          executeManagePanel = mode_ == Ao3LibraryMode::REGULAR;
         }
       }
     }
 
     if (executeManagePanel) {
-      if (managePanelRowIndex == 0) {
+      if (managePanelRowIndex == 0 && mode_ != Ao3LibraryMode::REGULAR) {
+        screenState = ScreenState::LIBRARY;
+        auto handler = [this](const ActivityResult&) {
+          rebuildViewEntries();
+          requestUpdate(true);
+        };
+        startActivityForResult(std::make_unique<Ao3RefreshActivity>(renderer, mappedInput), handler);
+      } else if (managePanelRowIndex == 0) {
         // "Index New Books" / "Reindex Bookmarks"
         bool hasFolder = (mode_ == Ao3LibraryMode::BOOKMARKS);
         if (!hasFolder) {
@@ -626,7 +637,7 @@ void Ao3LibraryActivity::loop() {
                                                  false, false, mode_),
               handler);
         }
-      } else {
+      } else if (mode_ == Ao3LibraryMode::REGULAR) {
         // "AO3 Library Settings"
         screenState = ScreenState::LIBRARY;
         FilterMode oldMode = filterMode;
@@ -713,7 +724,9 @@ void Ao3LibraryActivity::renderLibrary(RenderLock& lock) {
   const char* rawTitle =
       filterPanel.hasActiveFilter()
           ? filterPanel.activeFandom()
-          : (mode_ == Ao3LibraryMode::BOOKMARKS ? "Bookmarked Fics" : "AO3 Library");
+          : (mode_ == Ao3LibraryMode::BOOKMARKS
+                 ? "Bookmarked Fics"
+                 : (mode_ == Ao3LibraryMode::REPOSITORY ? "AO3 Repository" : "AO3 Library"));
 
   const int maxTitleWidth = std::max(0, rightLimit - titleX);
   const std::string headerTitle =
@@ -755,6 +768,9 @@ void Ao3LibraryActivity::renderLibrary(RenderLock& lock) {
                                 "No bookmarked fics yet.");
       renderer.drawCenteredText(SMALL_FONT_ID, renderer.getScreenHeight() / 2 + 12,
                                 "Bookmark a fic from the hold CONFIRM menu.");
+    } else if (mode_ == Ao3LibraryMode::REPOSITORY) {
+      renderer.drawCenteredText(UI_10_FONT_ID, renderer.getScreenHeight() / 2 - 12,
+                                "No archived fics yet.");
     } else {
       renderer.drawCenteredText(UI_10_FONT_ID, renderer.getScreenHeight() / 2 - 12,
                                 "No AO3 books indexed yet.");
@@ -769,6 +785,13 @@ void Ao3LibraryActivity::renderLibrary(RenderLock& lock) {
                                   ? "Open a book to recreate it."
                                   : "Press SIDE UP to reindex bookmarks.");
   } else {
+    if (readOnlyIndex_) {
+      char warning[80];
+      snprintf(warning, sizeof(warning), "Read-only: showing up to %u of %u records",
+               static_cast<unsigned>(MAX_LIBRARY_BOOKS),
+               static_cast<unsigned>(totalIndexRecords_));
+      renderer.drawCenteredText(SMALL_FONT_ID, 51, warning);
+    }
     const int startIdx = (selectorIndex / 3) * 3;
     const int endIdx = std::min(startIdx + 3, static_cast<int>(viewEntries.size()));
 
@@ -868,22 +891,28 @@ void Ao3LibraryActivity::renderManagePanel() {
   }
 
   // Panel header
-  const char* panelTitle =
-      (mode_ == Ao3LibraryMode::BOOKMARKS) ? "Manage Bookmarks" : "Manage AO3 Library";
+  const char* panelTitle = mode_ == Ao3LibraryMode::BOOKMARKS
+                               ? "Manage Bookmarks"
+                               : (mode_ == Ao3LibraryMode::REPOSITORY
+                                      ? "AO3 Repository"
+                                      : "Manage AO3 Library");
   renderer.drawText(UI_12_FONT_ID, margin + 12, panelY + 22, panelTitle, true, EpdFontFamily::BOLD);
 
   // Row definitions
   const char* rowLabels[2] = {
-      (mode_ == Ao3LibraryMode::BOOKMARKS) ? "Index Bookmarks" : "Index New Books", "Settings"};
-  const char* rowDescs[2] = {(mode_ == Ao3LibraryMode::BOOKMARKS)
-                                 ? "Scan bookmarks folder for unindexed epubs"
-                                 : "Scan AO3 folder & find unindexed epubs",
-                             "Set AO3 folder & Filter mode"};
+      mode_ == Ao3LibraryMode::REGULAR ? "Index New Books" : "Refresh Updated EPUBs",
+      "Settings"};
+  const char* rowDescs[2] = {
+      mode_ == Ao3LibraryMode::REGULAR
+          ? "Scan AO3 folder & find unindexed epubs"
+          : "Refresh changed metadata without moving books",
+      "Set AO3 folder & Filter mode"};
 
   const int firstRowY = panelY + 62;
   for (int i = 0; i < 2; i++) {
     const int rowY = firstRowY + i * (rowHeight + rowGap);
-    const bool sel = (managePanelRowIndex == i);
+    const bool enabled = i == 0 || mode_ == Ao3LibraryMode::REGULAR;
+    const bool sel = enabled && managePanelRowIndex == i;
 
     if (sel) {
       renderer.fillRoundedRect(margin, rowY, screenWidth - 2 * margin, rowHeight, 6, true, true,
@@ -892,6 +921,11 @@ void Ao3LibraryActivity::renderManagePanel() {
 
     renderer.drawText(UI_10_FONT_ID, margin + 12, rowY + 4, rowLabels[i], true);
     renderer.drawText(SMALL_FONT_ID, margin + 12, rowY + 26, rowDescs[i]);
+    if (!enabled) {
+      for (int py = rowY; py < rowY + rowHeight; ++py)
+        for (int px = margin; px < screenWidth - margin; ++px)
+          if ((px + py) % 2 == 0) renderer.drawPixel(px, py, false);
+    }
   }
 
   // Button hints override for the panel
@@ -919,6 +953,8 @@ void Ao3LibraryActivity::renderManagePanel() {
 
 void Ao3LibraryActivity::rebuildViewEntries() {
   viewEntries.clear();
+  readOnlyIndex_ = false;
+  totalIndexRecords_ = 0;
   const char* indexPath = indexPath_;
 
   if (!Storage.exists(indexPath)) {
@@ -948,16 +984,20 @@ void Ao3LibraryActivity::rebuildViewEntries() {
     return;
   }
 
-  if (recordCount > MAX_LIBRARY_BOOKS) {
+  const uint64_t requiredSize = static_cast<uint64_t>(INDEX_HEADER_SIZE) +
+                                static_cast<uint64_t>(recordCount) * sizeof(CompactIndexRecord);
+  if (f.fileSize64() < requiredSize) {
     f.close();
     indexState = IndexState::CORRUPT;
     return;
   }
+  totalIndexRecords_ = recordCount;
+  readOnlyIndex_ = recordCount > MAX_LIBRARY_BOOKS;
 
   const FilterHashes filterHashes = filterPanel.prepareForRebuild();
   std::vector<SearchFilter> searchFilters;
   filterPanel.buildSearchFilters(searchFilters);
-  viewEntries.reserve(recordCount);
+  viewEntries.reserve(std::min<uint16_t>(recordCount, MAX_LIBRARY_BOOKS));
 
   CompactIndexRecord rec;
   for (uint16_t i = 0; i < recordCount; i++) {
@@ -965,7 +1005,8 @@ void Ao3LibraryActivity::rebuildViewEntries() {
     if (rec.flags & 0x01) continue;  // Skip tombstone
     ViewEntry v = buildViewEntry(rec);
     if (filterPanel.passesFilter(v, filterHashes) &&
-        matchesSearchFilters(searchFilters, rec)) {
+        filterPanel.matchesSearch(rec, searchFilters) &&
+        viewEntries.size() < MAX_LIBRARY_BOOKS) {
       viewEntries.push_back(v);
     }
     yield();

@@ -3,6 +3,7 @@
 #include "activities/UiListActivity.h"
 #include <string>
 #include <vector>
+#include "../../BookStatus.h"
 
 class Ao3EndOfBookActivity final : public UiListActivity {
  public:
@@ -51,11 +52,15 @@ class Ao3EndOfBookActivity final : public UiListActivity {
     ROW_AO3_PAGE,
     ROW_SERIES,
     ROW_UPDATE,
+    ROW_FINISHED,
     ROW_BOOKMARK,
-    ROW_ARCHIVE
+    ROW_ARCHIVE,
+    ROW_MOVE_READ
   };
   std::vector<ActionRow> activeRows;
   bool isBookmarked = false;  // fic lives in /read/AO3 Bookmarks
+  bool inRepository = false;
+  BookStatus currentStatus = BookStatus::START;
   Ao3LibraryMode libraryMode = Ao3LibraryMode::REGULAR;  // the library the user came from
   bool fileMoved = false;  // bookmark toggled: any reader below still points at the old path
 

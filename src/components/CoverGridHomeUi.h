@@ -21,10 +21,10 @@ class CoverGridHomeUi final : public UiAppHost {
   explicit CoverGridHomeUi(GfxRenderer& renderer);
   void begin(const std::vector<RecentBook>& books, bool hasOpds, bool hasPlugins, bool hasContinueReading);
   void refreshCoverPaths();
-  // Order of the first 9 values must match TAB_ICONS in the .cpp.
-  enum class Tab { Ao3, Dashboard, Library, Bookmarks, Transfer, Files, Opds, Settings, Plugins, Next, Prev };
+  // Order of the first 10 values must match TAB_ICONS in the .cpp.
+  enum class Tab { Ao3, Dashboard, Library, Bookmarks, Repository, Transfer, Files, Opds, Settings, Plugins, Next, Prev };
   static int tabCount(int page, bool opds, bool plugins) {
-    return page == 0 ? 6 : (3 + (opds ? 1 : 0) + (plugins ? 1 : 0));
+    return page == 0 ? 6 : (4 + (opds ? 1 : 0) + (plugins ? 1 : 0));
   }
   static Tab tabAt(int page, int index, bool opds, bool plugins);
   void setMenuPage(int page) { menuPage = page; }

@@ -33,48 +33,32 @@ void Ao3EndOfBookSeriesActivity::onEnter() {
 
 void Ao3EndOfBookSeriesActivity::loadViewEntries() {
   viewEntries.clear();
-  const char* indexPath = "/.crosspoint/ao3_library_index.bin";
-  if (!Storage.exists(indexPath)) return;
-
-  HalFile f;
-  if (!Storage.openFileForRead("AO3S", indexPath, f)) return;
-
-  char     magic[4];
-  uint8_t  version;
-  uint16_t recordCount;
-  uint32_t nextSequence;
-  uint8_t  reserved;
-
-  const bool readOk =
-      f.read(magic, 4) == 4 &&
-      f.read(&version, 1) == 1 &&
-      f.read((uint8_t*)&recordCount, 2) == 2 &&
-      f.read((uint8_t*)&nextSequence, 4) == 4 &&
-      f.read(&reserved, 1) == 1;
-
-  if (!readOk || memcmp(magic, "AO3X", 4) != 0 || version != 1 || recordCount > MAX_LIBRARY_BOOKS) {
+  const char* indexes[] = {Ao3Paths::MAIN_INDEX, Ao3Paths::BOOKMARKS_INDEX,
+                           Ao3Paths::REPOSITORY_INDEX};
+  viewEntries.reserve(16);
+  for (const char* indexPath : indexes) {
+    Ao3Librarian::IndexInfo info;
+    if (!Ao3Librarian::inspectIndex(indexPath, info) ||
+        info.health == Ao3Librarian::IndexHealth::MISSING ||
+        info.health == Ao3Librarian::IndexHealth::CORRUPT) continue;
+    HalFile f;
+    if (!Storage.openFileForRead("AO3S", indexPath, f) || !f.seek(INDEX_HEADER_SIZE)) continue;
+    CompactIndexRecord rec;
+    const uint16_t recordsToRead = std::min<uint16_t>(info.recordCount, MAX_LIBRARY_BOOKS);
+    for (uint16_t i = 0; i < recordsToRead; ++i) {
+      if (f.read(&rec, sizeof(rec)) != sizeof(rec)) break;
+      if (rec.flags & AO3_FLAG_TOMBSTONE) continue;
+      if (fnv1a(rec.seriesName) != seriesHash_) continue;
+      viewEntries.push_back(buildViewEntry(rec));
+      yield();
+    }
     f.close();
-    return;
   }
-
-  CompactIndexRecord rec;
-  for (uint16_t i = 0; i < recordCount; i++) {
-    if (f.read((uint8_t*)&rec, sizeof(rec)) != sizeof(rec)) break;
-    if (rec.flags & 0x01) continue;                     // tombstone
-    if (fnv1a(rec.seriesName) != seriesHash_) continue;  // different series
-    viewEntries.push_back(buildViewEntry(rec));
-    yield();
-  }
-  f.close();
-
-  // Always sort by series part ascending
   std::sort(viewEntries.begin(), viewEntries.end(), [](const ViewEntry& a, const ViewEntry& b) {
     return a.seriesPart < b.seriesPart;
   });
-
-  // Position selector on the just-closed book
   for (size_t i = 0; i < viewEntries.size(); i++) {
-    if (viewEntries[i].cacheHash == originCacheHash_) {
+    if (viewEntries[i].cacheHash == originHash_) {
       selectorIndex = i;
       break;
     }

@@ -1,4 +1,7 @@
 #include "BookActionActivity.h"
+
+#include "../../Ao3Librarian.h"
+#include "../../Ao3Paths.h"
 #include "../Ao3ArchiveHelper.h"
 
 #include <Epub.h>
@@ -48,6 +51,7 @@ BookActionActivity::BookActionActivity(GfxRenderer& renderer, MappedInputManager
 //   5 = Remove from List        (DASHBOARD only)
 //   6 = Show AO3 Page QR        (AO3 only)
 //   7 = Open AO3 Series         (AO3 only, if in series)
+//   8 = Bookmark Fic / Remove Bookmark (not already in the Read folder)
 // ---------------------------------------------------------------------------
 
 int BookActionActivity::logicalRow(int visual) const {
@@ -79,7 +83,9 @@ int BookActionActivity::logicalRow(int visual) const {
   if (hasAo3LibraryInfo && isInSeries) { if (visual == idx) return 7; idx++; } // Open AO3 Series
   if (isEpub && !isAlreadyArchived && !isBookmarked) { if (visual == idx) return 2; idx++; } // Index Book
   if (hasAo3LibraryInfo && !isAlreadyArchived) { if (visual == idx) return 8; idx++; } // Bookmark / Remove Bookmark
-  if (hasAo3LibraryInfo && !isBookmarked) { if (visual == idx) return 3; idx++; } // Move to Read Folder / Restore
+  if (hasAo3LibraryInfo && !isAlreadyArchived) { if (visual == idx) return 9; idx++; } // Read index
+  if (hasAo3LibraryInfo && !isAlreadyArchived) { if (visual == idx) return 10; idx++; } // Read folder
+  if (hasAo3LibraryInfo && isAlreadyArchived) { if (visual == idx) return 3; idx++; } // Restore to AO3 Library
   if (visual == idx)     return 4;                               // Delete
   return -1;
 }
@@ -95,12 +101,14 @@ int BookActionActivity::listCount() const {
 
   int n = 1;                      // Delete always present
   if (isEpub || isXtc)      n++;  // Status
-  if (hasAo3LibraryInfo && !isBookmarked) n++;  // Mark for Later
+  if (hasAo3LibraryInfo)    n++;  // Mark for Later (kept even when bookmarked)
   if (hasAo3LibraryInfo)    n++;  // Show AO3 Page QR
   if (hasAo3LibraryInfo && isInSeries) n++; // Open AO3 Series
   if (isEpub && !isAlreadyArchived && !isBookmarked) n++;  // Index Book
   if (hasAo3LibraryInfo && !isAlreadyArchived) n++;  // Bookmark / Remove Bookmark
-  if (hasAo3LibraryInfo && !isBookmarked) n++;  // Move to Read Folder / Restore
+  if (hasAo3LibraryInfo && !isAlreadyArchived) n++;  // Read index
+  if (hasAo3LibraryInfo && !isAlreadyArchived) n++;  // Read folder
+  if (hasAo3LibraryInfo && isAlreadyArchived) n++;  // Restore to AO3 Library
   return n;
 }
 
@@ -126,8 +134,7 @@ void BookActionActivity::onEnter() {
     HalFile infoFile;
     if (Storage.openFileForRead("BROWSER", cachePath + "/ao3_library_info", infoFile)) {
       Ao3LibraryMetadata meta;
-      if (infoFile.read((uint8_t*)&meta, sizeof(meta)) >=
-          static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters))) {
+      if (infoFile.read((uint8_t*)&meta, sizeof(meta)) == sizeof(meta)) {
         if (meta.seriesName[0] != '\0') {
           isInSeries = true;
           bookSeriesName = meta.seriesName;
@@ -136,9 +143,17 @@ void BookActionActivity::onEnter() {
       infoFile.close();
     }
   }
-  // Bookmarks live under /read too, so they must be told apart before the archive check.
-  isBookmarked      = Ao3Paths::isInBookmarks(filePath);
-  isAlreadyArchived = Ao3ArchiveHelper::isInReadFolder(filePath) && !isBookmarked;
+  isAlreadyArchived = Ao3ArchiveHelper::isInReadFolder(filePath) && !Ao3Paths::isInBookmarks(filePath) && !Ao3Paths::isInRepositoryFolder(filePath);
+  isBookmarked = Ao3Paths::isInBookmarks(filePath);
+  if (!isBookmarked) {
+    const uint32_t pathHash = static_cast<uint32_t>(std::hash<std::string>{}(filePath));
+    isBookmarked = Ao3Librarian::hasLiveHash(Ao3Paths::BOOKMARKS_INDEX, pathHash);
+  }
+  if (isBookmarked && Ao3Paths::isInBookmarks(filePath)) isAlreadyArchived = false;
+  {
+    const uint32_t pathHash = static_cast<uint32_t>(std::hash<std::string>{}(filePath));
+    isInRepositoryIndex = Ao3Librarian::hasLiveHash(Ao3Paths::REPOSITORY_INDEX, pathHash);
+  }
   isEpub = FsHelpers::hasEpubExtension(filePath);
   isXtc  = FsHelpers::hasXtcExtension(filePath);
   
@@ -149,10 +164,6 @@ void BookActionActivity::onEnter() {
 
   const int maxIdx = listCount() - 1;
   if (nav.selected > maxIdx) nav.selected = maxIdx;
-
-  // Skip dimmed Status row if MARKED_FOR_LATER
-  if (logicalRow(nav.selected) == 0 && currentStatus == BookStatus::MARKED_FOR_LATER)
-    nav.selected = std::min(nav.selected + 1, maxIdx);
 
   requestUpdate(true);
 }
@@ -189,12 +200,14 @@ void BookActionActivity::buildScreen(UiScreen& uiScreen) {
       case 0: rowTitles[i] = "Book Status: "; rowTitles[i] += getStatusLabel(currentStatus); break;
       case 1: rowTitles[i] = isMarkedForLater ? "Remove from Later List" : "Mark for Later"; break;
       case 2: rowTitles[i] = hasAo3LibraryInfo ? "Reindex Book" : "Index Book"; break;
-      case 3: rowTitles[i] = isAlreadyArchived ? "Restore to AO3 Library" : "Move to Read Folder"; break;
+      case 3: rowTitles[i] = "Restore to AO3 Library"; break;
       case 4: rowTitles[i] = tr(STR_DELETE); break;
       case 5: rowTitles[i] = "Remove from List"; break;
       case 6: rowTitles[i] = "Show AO3 Page QR"; break;
       case 7: rowTitles[i] = "Show Series"; break;
       case 8: rowTitles[i] = isBookmarked ? "Remove Bookmark" : "Bookmark Fic"; break;
+      case 9: rowTitles[i] = isInRepositoryIndex ? "Remove from AO3 Repository" : "Move to AO3 Repository"; break;
+      case 10: rowTitles[i] = "Move to Read Folder"; break;
     }
 
     if (logicalRow(i) == 1) {
@@ -204,11 +217,6 @@ void BookActionActivity::buildScreen(UiScreen& uiScreen) {
     rowItems[i].label = rowTitles[i].c_str();
     rowItems[i].actionValue = i;
     if (!rowValues[i].empty()) rowItems[i].value = rowValues[i].c_str();
-
-    // Disable interactions for Book Status when Marked for Later
-    if (logicalRow(i) == 0 && currentStatus == BookStatus::MARKED_FOR_LATER) {
-      rowItems[i].enabled = false;
-    }
   }
 
     props.labelText = uiScreen.theme().bodyText;
@@ -218,24 +226,10 @@ void BookActionActivity::buildScreen(UiScreen& uiScreen) {
   props.action = ACTION_ROW;
   props.inputMask = fui::InputTouch;
 
-  // Capture body BEFORE list() consumes it
-  const fui::Rect body = uiScreen.body();
-
-  const int rowH = mappedInput.hasTouch()
-      ? static_cast<int>(uiScreen.theme().rowHeight)
-      : UITheme::getInstance().getMetrics().listRowHeight;
-
   syncListViewport(uiScreen, props, false);
   uiScreen.list(props);
-
-  // Dither mask over the disabled Status row (always visual row 0)
-  if (currentStatus == BookStatus::MARKED_FOR_LATER && nav.top == 0) {
-    const int pyEnd = std::min(body.y + rowH, body.y + body.height);
-    for (int py = body.y; py < pyEnd; py++)
-      for (int px = body.x; px < body.x + body.width; px++)
-        if ((px + py) % 2 == 0) renderer.drawPixel(px, py, false);
-  }
 }
+
 
 // ---------------------------------------------------------------------------
 //  Input Handlers
@@ -260,34 +254,19 @@ bool BookActionActivity::handleButtons() {
 }
 
 void BookActionActivity::navigateButtons() {
-  // We override navigateButtons to natively support skipping the disabled row
-  auto nextVisual = [this](int current) -> int {
+  buttonNavigator.onNext([this] {
     const int total = listCount();
-    if (total == 0) return 0;
-    int next = (current + 1) % total;
-    if (logicalRow(next) == 0 && currentStatus == BookStatus::MARKED_FOR_LATER)
-      next = (next + 1) % total;
-    return next;
-  };
-
-  auto prevVisual = [this](int current) -> int {
-    const int total = listCount();
-    if (total == 0) return 0;
-    int prev = (current + total - 1) % total;
-    if (logicalRow(prev) == 0 && currentStatus == BookStatus::MARKED_FOR_LATER)
-      prev = (prev + total - 1) % total;
-    return prev;
-  };
-
-  buttonNavigator.onNext([this, nextVisual] {
-    nav.selected = nextVisual(nav.selected);
-    nav.follow(listCount());
+    if (total == 0) return;
+    nav.selected = (nav.selected + 1) % total;
+    nav.follow(total);
     requestUpdate(true);
   });
 
-  buttonNavigator.onPrevious([this, prevVisual] {
-    nav.selected = prevVisual(nav.selected);
-    nav.follow(listCount());
+  buttonNavigator.onPrevious([this] {
+    const int total = listCount();
+    if (total == 0) return;
+    nav.selected = (nav.selected + total - 1) % total;
+    nav.follow(total);
     requestUpdate(true);
   });
 }
@@ -325,7 +304,6 @@ void BookActionActivity::activateIndex(int index) {
   if (optionPopup.isActive()) return;
   switch (logicalRow(index)) {
     case 0: {
-      if (currentStatus == BookStatus::MARKED_FOR_LATER) break;
       app.clearTapFlash();
       openStatusPopup();
       requestUpdate(true);
@@ -333,6 +311,9 @@ void BookActionActivity::activateIndex(int index) {
     }
 
     case 1: {
+      // The mark is its own list. It must not replace Unread, Reading, Finished,
+      // Waiting, or New Chapter. A legacy book whose status was stored as
+      // Marked for Later is put back to Unread only when the mark is removed.
       if (isMarkedForLater) {
         MARKED_FOR_LATER_STORE.removeByPath(filePath);
         if (currentStatus == BookStatus::MARKED_FOR_LATER) {
@@ -346,8 +327,6 @@ void BookActionActivity::activateIndex(int index) {
         Epub epub(filePath, "/.crosspoint");
         epub.load(false, true);
         MARKED_FOR_LATER_STORE.addBook(filePath, epub.getTitle(), epub.getAuthor());
-        currentStatus   = BookStatus::MARKED_FOR_LATER;
-        saveStatus();
         isMarkedForLater = true;
       }
       requestUpdate(true);
@@ -401,29 +380,6 @@ void BookActionActivity::activateIndex(int index) {
                     "Reindex /read, or move the file to your AO3 folder."),
                 [this](const ActivityResult&) { requestUpdate(true); });
           }
-      } else {
-        auto handler = [this](const ActivityResult& res) {
-          if (!res.isCancelled) {
-              saveStatusIfModified();
-              const std::string newPath = Ao3ArchiveHelper::archiveFic(filePath);
-              if (!newPath.empty()) {
-                  BookActionResult result;
-                  result.modified = true;
-                  result.archived = true;
-                  result.newPath  = newPath;
-                  result.newStatus = currentStatus;
-                  setResult(ActivityResult(std::move(result)));
-                  finish();
-              } else {
-                  requestUpdate(true);
-              }
-          } else {
-              requestUpdate(true);
-          }
-        };
-        startActivityForResult(std::make_unique<ConfirmationActivity>(renderer, mappedInput,
-              "Move to Read Folder?", "The fic will leave the AO3 Library."),
-              handler);
       }
       break;
     }
@@ -499,7 +455,6 @@ void BookActionActivity::activateIndex(int index) {
         newPath = isBookmarked ? Ao3ArchiveHelper::restoreBookmark(filePath)
                                : Ao3ArchiveHelper::bookmarkFic(filePath);
         if (!newPath.empty()) {
-          // isBookmarked is still the state from before the toggle.
           GUI.drawPopup(renderer, isBookmarked ? "Bookmark Removed" : "Fic Bookmarked");
           delay(800);
         }
@@ -507,7 +462,7 @@ void BookActionActivity::activateIndex(int index) {
       if (!newPath.empty()) {
         BookActionResult result;
         result.modified  = true;
-        result.archived  = true;  // "moved out of this list": hosts drop the entry
+        result.archived  = true;  // moved out of this list
         result.newPath   = newPath;
         result.newStatus = currentStatus;
         setResult(ActivityResult(std::move(result)));
@@ -521,6 +476,51 @@ void BookActionActivity::activateIndex(int index) {
                              : "The fic must be indexed and the bookmark list not full."),
             [this](const ActivityResult&) { requestUpdate(true); });
       }
+      break;
+    }
+
+    case 9: {
+      auto handler = [this](const ActivityResult& res) {
+        if (res.isCancelled) { requestUpdate(true); return; }
+        saveStatusIfModified();
+        const std::string newPath = isInRepositoryIndex ? Ao3ArchiveHelper::removeFromRepository(filePath)
+                                                  : Ao3ArchiveHelper::moveToRepository(filePath);
+        if (newPath.empty()) { requestUpdate(true); return; }
+        BookActionResult result;
+        result.modified = true;
+        result.archived = true;
+        result.newPath = newPath;
+        result.newStatus = currentStatus;
+        setResult(ActivityResult(std::move(result)));
+        finish();
+      };
+      startActivityForResult(std::make_unique<ConfirmationActivity>(
+          renderer, mappedInput,
+          isInRepositoryIndex ? "Remove from AO3 Repository?" : "Move to AO3 Repository?",
+          isInRepositoryIndex ? "The fic returns to the main library. The file stays put."
+                        : "The fic leaves the main library. The file stays put."),
+          handler);
+      break;
+    }
+
+    case 10: {
+      auto handler = [this](const ActivityResult& res) {
+        if (res.isCancelled) { requestUpdate(true); return; }
+        saveStatusIfModified();
+        const std::string newPath = Ao3ArchiveHelper::archiveFic(filePath);
+        if (newPath.empty()) { requestUpdate(true); return; }
+        BookActionResult result;
+        result.modified = true;
+        result.archived = true;
+        result.newPath = newPath;
+        result.newStatus = currentStatus;
+        setResult(ActivityResult(std::move(result)));
+        finish();
+      };
+      startActivityForResult(std::make_unique<ConfirmationActivity>(
+          renderer, mappedInput, "Move to Read Folder?",
+          "The fic moves into the Read folder."),
+          handler);
       break;
     }
 
@@ -538,13 +538,14 @@ void BookActionActivity::saveStatus() {
   HalFile f;
 
   uint8_t data[11] = {0};
-  data[10] = static_cast<uint8_t>(currentStatus);  // byte 10 = status
-  if (Storage.openFileForRead("BROWSER", cachePath + "/progress.bin", f)) {
+  data[10] = static_cast<uint8_t>(currentStatus);
+  const std::string progressPath = cachePath + "/progress.bin";
+  if (Storage.openFileForRead("BROWSER", progressPath, f)) {
     f.read(data, 10);  // preserve bytes 0-9
     f.close();
   }
   data[10] = static_cast<uint8_t>(currentStatus);
-  if (Storage.openFileForWrite("BROWSER", cachePath + "/progress.bin", f)) {
+  if (Storage.openFileForWrite("BROWSER", progressPath, f)) {
     f.write(data, 11);
     f.close();
   }
@@ -554,19 +555,9 @@ void BookActionActivity::saveStatus() {
     bool wasFinished   = (initialStatus  == BookStatus::FINISHED);
     if (isNowFinished != wasFinished)
       Ao3Librarian::setRecordFinished(filePath, isNowFinished);
+    Ao3Librarian::setRecordStatus(filePath, static_cast<uint8_t>(currentStatus));
   }
 
-  if (currentStatus == BookStatus::MARKED_FOR_LATER) {
-    initialStatus = currentStatus;
-    return;
-  }
-
-  if (currentStatus != BookStatus::READING) {
-    MARKED_FOR_LATER_STORE.loadFromFile();
-    MARKED_FOR_LATER_STORE.removeByPath(filePath);
-    MARKED_FOR_LATER_STORE.saveToFile();
-  }
-    
   if (currentStatus == BookStatus::NEW_CHAPTER_AVAILABLE) {
     Epub epub(filePath, "/.crosspoint");
     epub.load(false, true);

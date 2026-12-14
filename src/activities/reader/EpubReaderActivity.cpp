@@ -383,6 +383,10 @@ startActivityForResult(
             if (menu.status != BookStatus::FINISHED) ao3FinishedRecordWritten = false;
           }
           currentStatus = menu.status;
+          if (epub->hasAo3Info()) {
+            Ao3Librarian::setRecordStatus(bookPath, static_cast<uint8_t>(currentStatus));
+            indexedStatus = currentStatus;
+          }
           statusManuallySet = true;
           persistManualStatus();
 
@@ -2208,6 +2212,11 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
         ao3FinishedRecordWritten = false;
       }
     }
+  }
+
+  if (epub->hasAo3Info() && currentStatus != indexedStatus) {
+    Ao3Librarian::setRecordStatus(bookPath, static_cast<uint8_t>(currentStatus));
+    indexedStatus = currentStatus;
   }
 
   lastSavedSpineIndex = spineIndex;

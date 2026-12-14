@@ -9,6 +9,7 @@
 #include "../../Ao3ViewEntry.h"
 #include "../../BookStatus.h"
 #include "../../util/ButtonNavigator.h"
+#include "../../util/PsramAllocator.h"
 #include "Ao3CardRenderer.h"
 #include "Ao3FilterPanel.h"
 #include "Ao3LibrarySettingsActivity.h"
@@ -22,8 +23,10 @@ class Ao3LibraryActivity final : public Activity {
         filterPanel(*this, renderer, mappedInput, mode),
         initialSelectorIndex_(initialSelectorIndex),
         mode_(mode),
-        indexPath_(mode == Ao3LibraryMode::BOOKMARKS ? Ao3Paths::BOOKMARKS_INDEX
-                                                     : Ao3Paths::MAIN_INDEX) {}
+        indexPath_(mode == Ao3LibraryMode::BOOKMARKS
+                       ? Ao3Paths::BOOKMARKS_INDEX
+                       : (mode == Ao3LibraryMode::REPOSITORY ? Ao3Paths::REPOSITORY_INDEX
+                                                             : Ao3Paths::MAIN_INDEX)) {}
 
   void onEnter() override;
   void loop() override;
@@ -44,7 +47,7 @@ class Ao3LibraryActivity final : public Activity {
     MANAGE_PANEL
   };
 
-  std::vector<ViewEntry> viewEntries;
+  std::vector<ViewEntry, PsramAllocator<ViewEntry>> viewEntries;
   size_t selectorIndex = 0;
   IndexState indexState = IndexState::UNKNOWN;
   ScreenState screenState = ScreenState::LIBRARY;
@@ -76,6 +79,8 @@ class Ao3LibraryActivity final : public Activity {
   bool skipNextBackRelease = false;
   bool autoIndexOnOpen_ = false;
   bool autoIndexLaunched_ = false;
+  bool readOnlyIndex_ = false;
+  uint16_t totalIndexRecords_ = 0;
 
   // Helper Methods
   void loadViewEntries();

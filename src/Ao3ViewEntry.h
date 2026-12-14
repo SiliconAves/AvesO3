@@ -20,8 +20,8 @@ inline uint32_t fnv1a(const char* str) {
  * @brief In-RAM sort/filter key struct — one per live book, loaded sequentially
  *        from ao3_library_index.bin at library startup.
  *
- * 46 bytes packed (pragma pack 1).
- * 46 × 1000 books = 49 KB peak RAM.
+ * 49 bytes packed (pragma pack 1). Main library views use PSRAM on supported
+ * boards; C3 builds retain the upstream 1000-record cap.
  */
 #pragma pack(push, 1)
 struct ViewEntry {

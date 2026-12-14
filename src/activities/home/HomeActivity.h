@@ -75,6 +75,7 @@ class HomeActivity final : public Activity {
   void onOpdsBrowserOpen();
   void onAo3LibraryOpen();
   void onBookmarksOpen();
+  void onRepositoryOpen();
   void switchGridPage(int page);
   void openHeroPinPopup();
   void onPluginsOpen();
