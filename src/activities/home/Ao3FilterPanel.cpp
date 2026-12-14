@@ -86,6 +86,28 @@ void Ao3FilterPanel::onClear() {
   barFocus_ = BarFocus::None;
 }
 
+void Ao3FilterPanel::onClearAll() {
+  memset(pendingState_.fandom, 0, sizeof(pendingState_.fandom));
+  memset(pendingState_.relationship, 0, sizeof(pendingState_.relationship));
+  pendingState_.relationshipNoneOnly = false;
+  pendingState_.explicitFilter = 0;
+  pendingState_.statusMask = 0x07;
+  pendingState_.showFinished = true;
+  if (filterMode_ == FilterMode::FOLDER_TREE) {
+    folderTreeFandom_.clear();
+    folderTreeRelationship_.clear();
+  }
+  memset(pendingState_.query, 0, sizeof(pendingState_.query));
+  pendingState_.searchIn = 0;
+  pendingSavedSearches_.clear();
+  chipIndex_ = 0;
+  isSearchSaved_ = false;
+  barFocus_ = BarFocus::None;
+  if (isRowDisabled(overlayRowIndex_)) {
+    overlayRowIndex_ = kRowFandom;
+  }
+}
+
 void Ao3FilterPanel::applySearchInput(const std::string& text, int scope) {
   pendingSavedSearches_.clear();
   if (library::fold(text).empty()) {
@@ -633,6 +655,7 @@ void Ao3FilterPanel::setupOverlayUi() {
   uiHost_.app.on(ACTION_OVERLAY_ROW, &Ao3FilterPanel::onOverlayActionTrampoline, this);
   uiHost_.app.on(ACTION_OVERLAY_BAR_ZONE, &Ao3FilterPanel::onOverlayActionTrampoline, this);
   uiHost_.app.on(ACTION_OVERLAY_CHIP, &Ao3FilterPanel::onOverlayActionTrampoline, this);
+  uiHost_.app.on(ACTION_OVERLAY_CLEAR_ALL, &Ao3FilterPanel::onOverlayActionTrampoline, this);
   uiHost_.app.setScreen(&Ao3FilterPanel::overlayScreenTrampoline, this);
 }
 
@@ -653,6 +676,17 @@ void Ao3FilterPanel::onOverlayActionTrampoline(const freeink::ui::ActionEvent& e
     }
     self->barFocus_ = BarFocus::None;
     self->state_ = State::CLOSED;
+    self->hostActivity_.requestUpdate(true);
+    return;
+  }
+  if (event.action == ACTION_OVERLAY_CLEAR_ALL) {
+    if (!self->mappedInput_.hasTouch()) return;
+    if (barFocused) {
+      self->barFocus_ = BarFocus::None;
+      self->hostActivity_.requestUpdate(true);
+      return;
+    }
+    self->onClearAll();
     self->hostActivity_.requestUpdate(true);
     return;
   }
@@ -1113,11 +1147,47 @@ void Ao3FilterPanel::buildOverlayScreen(UiAppHost::UiScreen& screen) {
     }
   }
 
-  // Ubuntu 12pt Bold Header "Sort & Filter"
+  // Ubuntu 12pt Bold Header "Sort & Filter" (+ right-aligned "Clear All X" on touch when filtered)
   const int headerY = startY + (isTouch ? 96 : 74);
-  target.text(makeRect(margin + 12, headerY, screenWidth - 2 * margin - 24,
-                       target.lineHeight(fui::GfxRendererTarget::FONT_TITLE)),
-              "Sort & Filter", titleBoldStyle);
+  const int titleH = target.lineHeight(fui::GfxRendererTarget::FONT_TITLE);
+  const int headerLeft = margin + 12;
+  const int headerRight = screenWidth - margin - 12;
+  int titleMaxW = headerRight - headerLeft;
+
+  if (isTouch && hasPendingFiltersOrSearch()) {
+    static constexpr const char* kClearAllLabel = "Clear All";
+    static constexpr int kX24GlyphInset = 5;  // X24Icon has 5px transparent padding around its 14x14 X
+    static constexpr int kClearIconGap = 10;
+    const int bodyH = target.lineHeight(fui::GfxRendererTarget::FONT_BODY);
+    const int estLabelW = renderer_.getTextWidth(UI_10_FONT_ID, kClearAllLabel) + 8;
+    const int iconX = headerRight - kBarIconSize + kX24GlyphInset;
+    const int iconY = headerY + (titleH - kBarIconSize) / 2;
+    const int textRight = (iconX + kX24GlyphInset) - kClearIconGap;
+    const int textLeft = std::max(headerLeft, textRight - estLabelW);
+    const int textY = headerY + std::max(0, (titleH - bodyH) / 2);
+
+    fui::TextStyle clearAllStyle = bodyStyle;
+    clearAllStyle.align = fui::TextAlign::Right;
+    clearAllStyle.bold = true;
+
+    target.text(makeRect(textLeft, textY, textRight - textLeft, bodyH), kClearAllLabel,
+                clearAllStyle);
+    target.bitmap(makeRect(iconX, iconY, kBarIconSize, kBarIconSize),
+                  fui::bitmapFromIcon(X24Icon), fui::BitmapMode::Center,
+                  fui::Paint::solid(fui::Color::Black));
+
+    if (!barFocused) {
+      const int hitX = std::max(margin, textLeft - 12);
+      const int hitY = headerY - 10;
+      const int hitH = std::max(titleH + 20, 44);
+      registerHit(makeRect(hitX, hitY, (screenWidth - margin) - hitX, hitH),
+                  ACTION_OVERLAY_CLEAR_ALL);
+    }
+
+    titleMaxW = std::max(0, (textLeft - 12) - headerLeft);
+  }
+
+  target.text(makeRect(headerLeft, headerY, titleMaxW, titleH), "Sort & Filter", titleBoldStyle);
 
   // Helper to draw pill or label and register its touch target
   auto drawOverlayRow = [&](Row row, const char* label, const char* val,

@@ -213,12 +213,19 @@ class Ao3FilterPanel {
            (isTouch ? kTouchBarIconCenterSpacing : kBarIconCenterSpacing);
   }
 
+  bool hasPendingFiltersOrSearch() const {
+    return pendingState_.fandom[0] != '\0' || pendingState_.relationship[0] != '\0' ||
+           pendingState_.relationshipNoneOnly || pendingState_.explicitFilter != 0 ||
+           (pendingState_.statusMask & 0x07) != 0x07 || !pendingState_.showFinished ||
+           hasPendingSearch();
+  }
   bool isRowDisabled(int row) const;
   int nextSelectableRow(int current, int delta) const;
   void onBar();
   void onChip(int scope);
   void onSave();
   void onClear();
+  void onClearAll();
 
   std::vector<uint32_t> allowedHashes_;
   int overlayRowIndex_ = kRowFandom;
@@ -235,6 +242,7 @@ class Ao3FilterPanel {
   static constexpr freeink::ui::ActionId ACTION_OVERLAY_ROW = 2;
   static constexpr freeink::ui::ActionId ACTION_OVERLAY_BAR_ZONE = 3;
   static constexpr freeink::ui::ActionId ACTION_OVERLAY_CHIP = 4;
+  static constexpr freeink::ui::ActionId ACTION_OVERLAY_CLEAR_ALL = 5;
 
   void configureOverlayFonts();
   void restoreScaleFonts();
