@@ -240,6 +240,8 @@ if (self->state == IN_METADATA && xmlLocalNameEquals(name, "identifier")) {
 
   if (self->state == IN_METADATA && xmlLocalNameEquals(name, "subject")) {
     self->state = IN_DC_SUBJECT;
+    self->subjectBuffer.clear();
+    self->metadataSpacePending = false;
     return;
   }
 
@@ -518,11 +520,7 @@ if (self->state == IN_BOOK_IDENTIFIER) {
   }
 
   if (self->state == IN_DC_SUBJECT) {
-    std::string val(s, len);
-    // Check for "Completed" tag
-    if (val.find("Completed") != std::string::npos) {
-      self->ao3IsCompleted = true;
-    }
+    appendMetadataText(self->subjectBuffer, s, len, self->metadataSpacePending);
     return;
   }
 
@@ -608,6 +606,14 @@ if (self->state == IN_BOOK_IDENTIFIER && xmlLocalNameEquals(name, "identifier"))
   }
 
   if (self->state == IN_DC_SUBJECT && xmlLocalNameEquals(name, "subject")) {
+    if (self->subjectBuffer.find("Completed") != std::string::npos) {
+      self->ao3IsCompleted = true;
+    }
+    if (self->captureSubjects && !self->subjectBuffer.empty() &&
+        self->subjectBuffer.size() <= 64 && self->subjects.size() < 64) {
+      self->subjects.push_back(std::move(self->subjectBuffer));
+    }
+    self->subjectBuffer.clear();
     self->state = IN_METADATA;
     return;
   }

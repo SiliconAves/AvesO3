@@ -88,7 +88,8 @@ bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const 
   }
 
   ContentOpfParser opfParser(getCachePath(), getBasePath(), contentOpfSize,
-                             writeSpineEntries ? bookMetadataCache.get() : nullptr, metadataOnly);
+                             writeSpineEntries ? bookMetadataCache.get() : nullptr, metadataOnly,
+                             /*captureSubjects=*/!metadataOnly);
   if (!opfParser.setup()) {
     LOG_ERR("EBP", "Could not setup content.opf parser");
     return false;
@@ -111,6 +112,8 @@ bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const 
     LOG_DBG("EBP", "Successfully parsed package metadata");
     return true;
   }
+
+  opfSubjects = std::move(opfParser.subjects);
 
   bookMetadata.coverItemHref = opfParser.coverItemHref;
 
@@ -1547,4 +1550,41 @@ std::string Epub::sniffPublisher() const {
   }
 
   return parser.publisher;
+}
+
+bool Epub::readOpfSubjects(std::vector<std::string>& out) const {
+  out.clear();
+  if (Txt::isTxtOrMd(filepath)) return false;
+
+  ZipFile zip(filepath);
+  if (!zip.open()) return false;
+
+  std::string contentOpfFilePath;
+  if (!findContentOpfFile(&contentOpfFilePath, &zip)) {
+    zip.close();
+    return false;
+  }
+
+  size_t contentOpfSize = 0;
+  if (!zip.getInflatedFileSize(contentOpfFilePath.c_str(), &contentOpfSize)) {
+    zip.close();
+    return false;
+  }
+
+  const std::string basePath =
+      contentOpfFilePath.substr(0, contentOpfFilePath.find_last_of('/') + 1);
+  ContentOpfParser parser(cachePath, basePath, contentOpfSize, nullptr,
+                          /*metadataOnly=*/true, /*captureSubjects=*/true);
+  if (!parser.setup()) {
+    zip.close();
+    return false;
+  }
+
+  const bool read =
+      zip.readFileToStream(contentOpfFilePath.c_str(), parser, 1024, /*allowEarlyStop=*/true);
+  zip.close();
+  if (!read) return false;
+
+  out = std::move(parser.subjects);
+  return true;
 }

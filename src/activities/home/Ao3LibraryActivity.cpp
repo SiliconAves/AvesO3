@@ -15,6 +15,7 @@
 #include "../../Ao3SavedSearchStore.h"
 #include "../../Ao3Search.h"
 #include "../../Ao3TagMergeStore.h"
+#include "../../Ao3TagText.h"
 #include "../../CrossPointState.h"
 #include "../../MappedInputManager.h"
 #include "../../RecentBooksStore.h"
@@ -60,6 +61,8 @@ void Ao3LibraryActivity::onEnter() {
   // the button is still physically pressed. We must ignore the subsequent release.
   skipNextBackRelease = mappedInput.isPressed(MappedInputManager::Button::Back);
   autoIndexLaunched_ = false;
+  tagMaintenanceStarted_ = false;
+  lastMaintenanceSelectorIndex_ = SIZE_MAX;
 
   // The pending-scan flag belongs to the main library; bookmark mode must not consume it.
   if (mode_ == Ao3LibraryMode::REGULAR && Storage.exists("/.crosspoint/pending_ao3_scan")) {
@@ -110,6 +113,7 @@ void Ao3LibraryActivity::onExit() {
   Activity::onExit();
   Ao3TagMergeStore::unload();
   Ao3SavedSearchStore::unload();
+  Ao3TagText::freeMemory();
   MARKED_FOR_LATER_STORE.clearEntries();
   g_silentReturnHint = {};
 }
@@ -223,6 +227,7 @@ void Ao3LibraryActivity::loop() {
         LOG_INF("AO3L", "pre-free  maxAlloc=%u free=%u n=%u", (unsigned)ESP.getMaxAllocHeap(),
                 (unsigned)ESP.getFreeHeap(), (unsigned)viewEntries.size());
         Ao3TagMergeStore::unload();
+        Ao3TagText::freeMemory();
         MARKED_FOR_LATER_STORE.clearEntries();
         filterPanel.freeMemory();
         viewEntries.clear();
@@ -233,6 +238,7 @@ void Ao3LibraryActivity::loop() {
           g_silentReturnHint = {};
           Ao3TagMergeStore::load();
           MARKED_FOR_LATER_STORE.loadFromFile();
+          tagMaintenanceStarted_ = false;
           indexState = IndexState::UNKNOWN;
           rebuildViewEntries();
           requestUpdate();
@@ -252,6 +258,15 @@ void Ao3LibraryActivity::loop() {
     loadViewEntries();
     requestUpdate();
     return;
+  }
+
+  if (Ao3TagText::hasPendingMaintenance()) {
+    const bool allowOpfUpgrade =
+        (screenState == ScreenState::LIBRARY) && !filterPanel.isOpen();
+    if (!allowOpfUpgrade) {
+      Ao3TagText::notifyUserActivity();
+    }
+    Ao3TagText::tickMaintenance(allowOpfUpgrade);
   }
 
   // --- STATE: FILTER PANEL / PICKERS ---
@@ -380,7 +395,13 @@ void Ao3LibraryActivity::loop() {
       }
     }
 
+    if (selectorIndex != lastMaintenanceSelectorIndex_) {
+      lastMaintenanceSelectorIndex_ = selectorIndex;
+      Ao3TagText::notifyUserActivity();
+    }
+
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      Ao3TagText::notifyUserActivity();
       if (skipNextBackRelease) {
         skipNextBackRelease = false;
       } else {
@@ -604,6 +625,7 @@ void Ao3LibraryActivity::loop() {
         } else {
           // Unload stores and vectors to free RAM, then launch Ao3IndexActivity
           Ao3TagMergeStore::unload();
+          Ao3TagText::freeMemory();
           MARKED_FOR_LATER_STORE.clearEntries();
           for (auto& v : wrappedSummary) {
             v.clear();
@@ -619,6 +641,7 @@ void Ao3LibraryActivity::loop() {
             g_silentReturnHint = {};
             Ao3TagMergeStore::load();
             MARKED_FOR_LATER_STORE.loadFromFile();
+            tagMaintenanceStarted_ = false;
             rebuildViewEntries();
             requestUpdate(true);
           };
@@ -983,5 +1006,10 @@ void Ao3LibraryActivity::rebuildViewEntries() {
   // A restored index (silent-restart resume) may exceed the filtered list
   if (selectorIndex >= viewEntries.size()) {
     selectorIndex = viewEntries.empty() ? 0 : viewEntries.size() - 1;
+  }
+
+  if (!tagMaintenanceStarted_) {
+    tagMaintenanceStarted_ = true;
+    Ao3TagText::beginMaintenance();
   }
 }

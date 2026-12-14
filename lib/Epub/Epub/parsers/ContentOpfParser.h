@@ -36,7 +36,9 @@ class ContentOpfParser final : public Print {
   ParserState state = START;
   BookMetadataCache* cache;
   const bool metadataOnly;
+  const bool captureSubjects;
   bool metadataComplete = false;
+  std::string subjectBuffer;
   HalFile tempItemStore;
   std::string coverItemId;
   bool hasExplicitStartReference = false;
@@ -104,15 +106,18 @@ class ContentOpfParser final : public Print {
   std::string ao3WorkId;
   std::string ao3UpdateDate;
   std::string identifierBuffer; // Temporary buffer for ID tags
+  std::vector<std::string> subjects;
   bool ao3IsCompleted = false;
 
   explicit ContentOpfParser(const std::string& cachePath, const std::string& baseContentPath, const size_t xmlSize,
-                            BookMetadataCache* cache, const bool metadataOnly = false)
+                            BookMetadataCache* cache, const bool metadataOnly = false,
+                            const bool captureSubjects = false)
       : cachePath(cachePath),
         baseContentPath(baseContentPath),
         remainingSize(xmlSize),
         cache(cache),
-        metadataOnly(metadataOnly) {}
+        metadataOnly(metadataOnly),
+        captureSubjects(captureSubjects) {}
   ~ContentOpfParser() override;
 
   bool setup();

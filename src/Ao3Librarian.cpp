@@ -1,4 +1,5 @@
 #include "Ao3Librarian.h"
+#include "Ao3TagText.h"
 #include "activities/Ao3ArchiveHelper.h"
 #include <memory>
 #include <Epub.h>
@@ -776,6 +777,7 @@ bool Ao3Librarian::scrape(const Epub& epub, bool force, BatchIndexState* batchSt
             }
           }
         }
+        epub.clearOpfSubjects();
         return true;
       }
     }
@@ -851,6 +853,18 @@ bool Ao3Librarian::scrape(const Epub& epub, bool force, BatchIndexState* batchSt
     if (!writeIndexRecord(rec, Ao3Paths::indexPathFor(epub.getPath()), batchState)) {
         return false;
     }
+
+    if (!epub.getOpfSubjects().empty()) {
+      Ao3TagText::appendFull(rec.cacheHash, epub.getOpfSubjects());
+    } else {
+      std::vector<std::string> subjects;
+      if (epub.readOpfSubjects(subjects) && !subjects.empty()) {
+        Ao3TagText::appendFull(rec.cacheHash, subjects);
+      } else {
+        Ao3TagText::appendCheckedWithFallback(rec.cacheHash, meta->tags);
+      }
+    }
+    epub.clearOpfSubjects();
 
     return true;
   }
@@ -1229,6 +1243,7 @@ bool Ao3Librarian::tombstoneRecord(const std::string& epubPath) {
             f.seek(offsetOf(i));
             f.write((uint8_t*)&rec, sizeof(rec));
             f.close();
+            Ao3TagText::tombstoneHash(targetHash);
             return true;
         }
     }

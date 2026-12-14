@@ -76,6 +76,8 @@ class Ao3LibraryActivity final : public Activity {
   bool skipNextBackRelease = false;
   bool autoIndexOnOpen_ = false;
   bool autoIndexLaunched_ = false;
+  bool tagMaintenanceStarted_ = false;
+  size_t lastMaintenanceSelectorIndex_ = SIZE_MAX;
 
   // Helper Methods
   void loadViewEntries();

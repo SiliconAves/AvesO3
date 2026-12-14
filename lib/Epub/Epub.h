@@ -45,6 +45,8 @@ class Epub {
   std::unique_ptr<freeink::content::ContentDecryptor> decryptor;
   // User-presentable reason the encrypted-entry accessor could not be opened.
   std::string protectionError;
+  // Captured <dc:subject> tags from content.opf during full OPF parse.
+  mutable std::vector<std::string> opfSubjects;
 
   bool findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip = nullptr) const;
   bool parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, bool writeSpineEntries = true,
@@ -109,4 +111,7 @@ class Epub {
   bool isAo3Completed() const;
   void saveAo3Info(const std::string& workId, const std::string& date, bool completed) const;
   std::string sniffPublisher() const;
+  const std::vector<std::string>& getOpfSubjects() const { return opfSubjects; }
+  void clearOpfSubjects() const { std::vector<std::string>().swap(opfSubjects); }
+  bool readOpfSubjects(std::vector<std::string>& out) const;
 };
