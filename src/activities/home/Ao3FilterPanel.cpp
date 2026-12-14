@@ -1023,7 +1023,8 @@ void Ao3FilterPanel::buildOverlayScreen(UiAppHost::UiScreen& screen) {
     }
 
     if (inChipsMode) {
-      static constexpr const char* kChipLabels[kChipCount] = {"All", "Title", "Author", "Series"};
+      static constexpr const char* kChipLabels[kChipCount] = {
+          "All", "Title", "Author", "Series", "Tags"};
       const int pillY = barY + 4;
       const int pillH = barH - 8;
 
@@ -1085,7 +1086,7 @@ void Ao3FilterPanel::buildOverlayScreen(UiAppHost::UiScreen& screen) {
                       fui::Paint::solid(clearPill ? fui::Color::White : fui::Color::Black));
 
         static constexpr const char* kScopePrefixes[kChipCount] = {
-            "", "[Title] ", "[Author] ", "[Series] "};
+            "", "[Title] ", "[Author] ", "[Series] ", "[Tag] "};
         char combined[160];
         size_t pos = 0;
         combined[0] = '\0';
@@ -1141,7 +1142,7 @@ void Ao3FilterPanel::buildOverlayScreen(UiAppHost::UiScreen& screen) {
                     ACTION_OVERLAY_BAR_ZONE, static_cast<int16_t>(BarFocus::Clear));
       } else {
         target.text(makeRect(textX, barY, (barX + barW - 12) - textX, barH),
-                    "Search Title, Author or Series", bodyStyle);
+                    "Search Title, Author, Series or Tags", bodyStyle);
         registerHit(makeRect(barX, barY, barW, barH), ACTION_OVERLAY_ROW, kRowSearch);
       }
     }
@@ -1701,6 +1702,7 @@ void Ao3FilterPanel::launchSavedSearchPicker() {
 
     if (i == 0 || saved[i].scope != saved[i - 1].scope) {
       switch (saved[i].scope) {
+        case 4: pickerRowItems_[i].sectionHeading = "Tags"; break;
         case 2: pickerRowItems_[i].sectionHeading = "Author"; break;
         case 3: pickerRowItems_[i].sectionHeading = "Series"; break;
         case 1: pickerRowItems_[i].sectionHeading = "Title"; break;

@@ -7,7 +7,7 @@
 
 struct SavedSearchEntry {
   char query[32] = {};
-  uint8_t scope = 0;  // 0 = All, 1 = Title, 2 = Author, 3 = Series
+  uint8_t scope = 0;  // 0 = All, 1 = Title, 2 = Author, 3 = Series, 4 = Tags
 };
 
 class Ao3SavedSearchStore {

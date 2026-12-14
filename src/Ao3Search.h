@@ -11,10 +11,19 @@
 
 #include "Ao3ViewEntry.h"
 
-enum : uint8_t { SEARCH_TITLE = 1, SEARCH_AUTHOR = 2, SEARCH_SERIES = 4, SEARCH_ALL = 7 };
+enum : uint8_t {
+  SEARCH_TITLE = 1,
+  SEARCH_AUTHOR = 2,
+  SEARCH_SERIES = 4,
+  SEARCH_ALL = 7,
+  SEARCH_TAG = 8
+};
 
-// Index matches chip order in Ao3FilterPanel: All, Title, Author, Series
-constexpr uint8_t kSearchFields[] = {SEARCH_ALL, SEARCH_TITLE, SEARCH_AUTHOR, SEARCH_SERIES};
+constexpr uint8_t kSearchScopeCount = 5;
+
+// Index matches chip order in Ao3FilterPanel: All, Title, Author, Series, Tags
+constexpr uint8_t kSearchFields[kSearchScopeCount] = {
+    SEARCH_ALL, SEARCH_TITLE, SEARCH_AUTHOR, SEARCH_SERIES, SEARCH_TAG};
 
 // Fold src into out (NUL-terminated), returning length.
 // ASCII fast path matches library::fold(); non-ASCII falls back to library::fold().
@@ -48,17 +57,21 @@ inline size_t foldInto(char* out, size_t cap, const char* src) {
 struct SearchFilter {
   std::string needle;  // folded query; empty = no search
   uint8_t fields = SEARCH_ALL;
+  std::vector<uint32_t> tagMatches;  // sorted cacheHashes when fields == SEARCH_TAG
 
   static SearchFilter from(const char* query, uint8_t scope) {
     SearchFilter s;
     s.needle = library::fold(query);
-    s.fields = kSearchFields[scope % 4];
+    s.fields = kSearchFields[scope % kSearchScopeCount];
     return s;
   }
 
   bool active() const { return !needle.empty(); }
 
   bool matches(const CompactIndexRecord& r) const {
+    if (fields == SEARCH_TAG) {
+      return std::binary_search(tagMatches.begin(), tagMatches.end(), r.cacheHash);
+    }
     char hay[128];  // title (63) + author (31) + seriesName (31) + 2 separators
     size_t n = 0;
     auto add = [&](const char* s) {

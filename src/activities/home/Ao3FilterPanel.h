@@ -157,7 +157,7 @@ class Ao3FilterPanel {
 
   static constexpr int kOverlayTopY = 48;
   static constexpr int kBarMargin = 20;
-  static constexpr int kChipCount = 4;
+  static constexpr int kChipCount = 5;
   static constexpr PanelRow kRows[kRowCount] = {
       {16, 40},   // kRowSearch
       {109, 34},  // kRowFandom

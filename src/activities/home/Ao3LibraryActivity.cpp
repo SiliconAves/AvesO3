@@ -273,11 +273,11 @@ void Ao3LibraryActivity::loop() {
   if (filterPanel.isOpen()) {
     const auto outcome = filterPanel.loop();
     if (outcome == Ao3FilterPanel::LoopOutcome::OPEN_KEYBOARD) {
-      static constexpr const char* kSearchTitles[4] = {
-          "Search All", "Search Title", "Search Author", "Search Series"};
+      static constexpr const char* kSearchTitles[5] = {
+          "Search All", "Search Title", "Search Author", "Search Series", "Search Tags"};
       const int scope = filterPanel.pendingSearchScope();
       const char* kbTitle =
-          (scope >= 0 && scope < 4) ? kSearchTitles[scope] : "Search";
+          (scope >= 0 && scope < 5) ? kSearchTitles[scope] : "Search";
       auto kb = std::make_unique<KeyboardEntryActivity>(
           renderer, mappedInput, kbTitle, filterPanel.pendingQuery(),
           sizeof(SortFilterState::query) - 1);

@@ -11,14 +11,15 @@ bool Ao3SavedSearchStore::loaded_ = false;
 
 namespace {
 
-// Sort order: Author (0) -> Series (1) -> Title (2) -> All (3)
+// Sort order: Tags (0) -> Author (1) -> Series (2) -> Title (3) -> All (4, legacy)
 int scopeSortRank(uint8_t scope) {
   switch (scope) {
-    case 2: return 0;  // Author
-    case 3: return 1;  // Series
-    case 1: return 2;  // Title
-    case 0: return 3;  // All
-    default: return 4;
+    case 4: return 0;  // Tags
+    case 2: return 1;  // Author
+    case 3: return 2;  // Series
+    case 1: return 3;  // Title
+    case 0: return 4;  // All (legacy)
+    default: return 5;
   }
 }
 
@@ -51,7 +52,7 @@ void Ao3SavedSearchStore::load() {
     SavedSearchEntry entry;
     strncpy(entry.query, q, sizeof(entry.query) - 1);
     entry.query[sizeof(entry.query) - 1] = '\0';
-    entry.scope = static_cast<uint8_t>((obj["scope"] | 0) % 4);
+    entry.scope = static_cast<uint8_t>((obj["scope"] | 0) % 5);
     entries_.push_back(entry);
   }
   sortEntries();
@@ -95,7 +96,7 @@ const std::vector<SavedSearchEntry>& Ao3SavedSearchStore::entries() {
 bool Ao3SavedSearchStore::contains(const char* query, uint8_t scope) {
   if (!query || query[0] == '\0') return false;
   ensureLoaded();
-  const uint8_t normScope = static_cast<uint8_t>(scope % 4);
+  const uint8_t normScope = static_cast<uint8_t>(scope % 5);
   for (const auto& entry : entries_) {
     if (entry.scope == normScope && strcasecmp(entry.query, query) == 0) {
       return true;
@@ -107,7 +108,7 @@ bool Ao3SavedSearchStore::contains(const char* query, uint8_t scope) {
 bool Ao3SavedSearchStore::toggle(const char* query, uint8_t scope) {
   if (!query || query[0] == '\0') return false;
   ensureLoaded();
-  const uint8_t normScope = static_cast<uint8_t>(scope % 4);
+  const uint8_t normScope = static_cast<uint8_t>(scope % 5);
 
   for (auto it = entries_.begin(); it != entries_.end(); ++it) {
     if (it->scope == normScope && strcasecmp(it->query, query) == 0) {
@@ -142,6 +143,7 @@ std::string Ao3SavedSearchStore::formatLabel(const SavedSearchEntry& entry) {
     case 1: prefix = "[Title] "; break;
     case 2: prefix = "[Author] "; break;
     case 3: prefix = "[Series] "; break;
+    case 4: prefix = "[Tag] "; break;
     default: break;  // All: no square bracket category
   }
   std::string label(prefix);
