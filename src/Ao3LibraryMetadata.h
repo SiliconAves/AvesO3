@@ -21,7 +21,7 @@ struct Ao3LibraryMetadata {
   uint16_t seriesPart;
   char seriesName[128];
   char summary[512];
-  char tags[4][16];
+  char _legacyTags[4][16]; // Kept at offset 656 so filepath and later fields never shift
 
   // Expanded for fast scanning
   char filepath[256];     // Absolute path to the .epub file
@@ -30,6 +30,7 @@ struct Ao3LibraryMetadata {
   char updatedDate[12];   // Last updated date YYYY-MM-DD
   char fandom[32];        // Fandom string (v9)
   uint16_t totalChapters; // Total planned chapters (0 = unknown '?') (v10)
+  char tags[4][48];       // Full tags (with AU- / I/R shortening) for dynamic card truncation
 
   Ao3LibraryMetadata() {
     magic[0] = 'A'; magic[1] = 'O'; magic[2] = '3'; magic[3] = 'L';
@@ -42,18 +43,29 @@ struct Ao3LibraryMetadata {
     seriesPart = 0;
     memset(seriesName, 0, sizeof(seriesName));
     memset(summary, 0, sizeof(summary));
-    memset(tags, 0, sizeof(tags));
+    memset(_legacyTags, 0, sizeof(_legacyTags));
     memset(filepath, 0, sizeof(filepath));
     memset(title, 0, sizeof(title));
     memset(author, 0, sizeof(author));
     memset(updatedDate, 0, sizeof(updatedDate));
     memset(fandom, 0, sizeof(fandom));
     totalChapters = 0;
+    memset(tags, 0, sizeof(tags));
   }
 
   bool isValid() const {
     return magic[0] == 'A' && magic[1] == 'O' && magic[2] == '3' && magic[3] == 'L' &&
            (version == 9 || version == 10);
+  }
+
+  void normalizeAfterRead(int bytesRead) {
+    if (bytesRead < static_cast<int>(sizeof(Ao3LibraryMetadata))) {
+      memset(tags, 0, sizeof(tags));
+      for (int i = 0; i < 4; i++) {
+        memcpy(tags[i], _legacyTags[i], sizeof(_legacyTags[i]));
+        tags[i][sizeof(_legacyTags[i]) - 1] = '\0';
+      }
+    }
   }
 };
 

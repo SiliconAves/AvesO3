@@ -161,7 +161,10 @@ void Ao3LibraryActivity::loadPageCache(int page) {
         "/.crosspoint/epub_" + std::to_string(viewEntries[i].cacheHash) + "/ao3_library_info";
     HalFile f;
     if (Storage.openFileForRead("AO3L", infoPath, f)) {
-      f.read((uint8_t*)&pageCache[slot], sizeof(Ao3LibraryMetadata));
+      const int bytesRead = f.read((uint8_t*)&pageCache[slot], sizeof(Ao3LibraryMetadata));
+      if (bytesRead > 0) {
+        pageCache[slot].normalizeAfterRead(bytesRead);
+      }
       f.close();
     }
     pageCacheStatus[slot] = getBookStatus(viewEntries[i].cacheHash);

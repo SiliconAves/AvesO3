@@ -36,13 +36,39 @@ void Ao3PageQrActivity::loadMetadata() {
     HalFile f;
     if (Storage.openFileForRead("QRA", cachePath + "/ao3_library_info", f)) {
         Ao3LibraryMetadata meta;
-        if (f.read((uint8_t*)&meta, sizeof(meta)) >=
-                static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters)) &&
+        const int bytesRead = f.read((uint8_t*)&meta, sizeof(meta));
+        if (bytesRead >= static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters)) &&
             meta.isValid()) {
+            meta.normalizeAfterRead(bytesRead);
             strncpy(title,  meta.title,  sizeof(title)  - 1);
             strncpy(author, meta.author, sizeof(author) - 1);
-            for (int i = 0; i < 4; i++)
-                strncpy(tags[i], meta.tags[i], sizeof(tags[i]) - 1);
+            for (int i = 0; i < 4; i++) {
+                const char* src = meta.tags[i];
+                const size_t srcLen = strlen(src);
+                constexpr size_t maxOut = sizeof(tags[i]) - 1;  // 15 bytes
+                if (srcLen <= maxOut) {
+                    memcpy(tags[i], src, srcLen);
+                    tags[i][srcLen] = '\0';
+                } else {
+                    size_t len = maxOut - 1;
+                    while (len > 0 && (static_cast<unsigned char>(src[len]) & 0xC0) == 0x80) {
+                        len--;
+                    }
+                    memcpy(tags[i], src, len);
+                    size_t cleanLen = len;
+                    while (cleanLen > 0 && tags[i][cleanLen - 1] == ' ') {
+                        cleanLen--;
+                    }
+                    if (cleanLen < maxOut - 1) {
+                        tags[i][cleanLen] = '.';
+                        tags[i][cleanLen + 1] = '.';
+                        tags[i][cleanLen + 2] = '\0';
+                    } else {
+                        tags[i][cleanLen] = '.';
+                        tags[i][cleanLen + 1] = '\0';
+                    }
+                }
+            }
             chapterCount = meta.chapterCount;
             strncpy(updatedDate, meta.updatedDate, sizeof(updatedDate) - 1);
             metaLoaded = true;
@@ -219,9 +245,13 @@ void Ao3PageQrActivity::render(RenderLock&&) {
     }
 
     // --- 2. Calculate Heights & Gaps ---
+    const int pillH           = renderer.getTextHeight(SMALL_FONT_ID) + 3;
+    const int pillTextOffsetY = (pillH - renderer.getLineHeight(SMALL_FONT_ID)) / 2 - 1;
+    const int pillRadius      = std::min(6, pillH / 2);
+
     const int titleH  = titleLines.empty() ? 0 : (titleLines.size() * renderer.getLineHeight(UI_12_FONT_ID) + (titleLines.size() - 1) * 2);
     const int authorH = authorStr.empty() ? 0 : renderer.getLineHeight(UI_12_FONT_ID);
-    const int tagsH   = (fittingCount > 0) ? 20 : 0;
+    const int tagsH   = (fittingCount > 0) ? pillH : 0;
     const int infoH   = renderer.getLineHeight(UI_10_FONT_ID);
 
     const int gapTitleToAuthor = (!titleLines.empty() && !authorStr.empty()) ? 6 : 0;
@@ -277,8 +307,8 @@ void Ao3PageQrActivity::render(RenderLock&&) {
     if (fittingCount > 0) {
         int tagX = (pageWidth - actualTotalW) / 2;
         for (int i = 0; i < fittingCount; i++) {
-            renderer.drawRoundedRect(tagX, curY, tagWidths[i], 20, 1, 6, true);
-            renderer.drawText(SMALL_FONT_ID, tagX + 8, curY - 2, tags[i]);
+            renderer.drawRoundedRect(tagX, curY, tagWidths[i], pillH, 1, pillRadius, true);
+            renderer.drawText(SMALL_FONT_ID, tagX + 8, curY + pillTextOffsetY, tags[i]);
             tagX += tagWidths[i] + 8;
         }
     }

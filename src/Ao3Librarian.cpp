@@ -707,12 +707,17 @@ void extractTagsFromAnchor(const char* anchor) {
         processLen = decodeEntities(tempTag, sizeof(tempTag) - 1, scan, rawLen);
       }
 
-      bool truncated = processLen > 15;
-      size_t len = std::min(processLen, truncated ? (size_t)14 : (size_t)15);
-      strncpy(meta.tags[tagIdx], tempTag, len);
-      meta.tags[tagIdx][len] = 0;
+      constexpr size_t maxTagBytes = sizeof(meta.tags[tagIdx]) - 1;
+      size_t len = std::min(processLen, maxTagBytes);
+      if (processLen > maxTagBytes) {
+        while (len > 0 && (static_cast<unsigned char>(tempTag[len]) & 0xC0) == 0x80) {
+          len--;
+        }
+      }
+      memcpy(meta.tags[tagIdx], tempTag, len);
+      meta.tags[tagIdx][len] = '\0';
 
-      // trim space
+      // trim trailing whitespace
       size_t cleanLen = len;
       while (cleanLen > 0 && isspace(static_cast<unsigned char>(meta.tags[tagIdx][cleanLen - 1]))) {
         meta.tags[tagIdx][--cleanLen] = '\0';
@@ -722,19 +727,6 @@ void extractTagsFromAnchor(const char* anchor) {
       if (tagIdx == 0 && (strcmp(meta.tags[tagIdx], "Other") == 0 || strncmp(meta.tags[tagIdx], "Other", 5) == 0)) {
         meta.tags[tagIdx][0] = '\0';
         break;
-      }
-
-      if (truncated) {
-        // If cleanLen was reduced by trimming a space, we have room for 2 dots to reach 15 chars
-        if (cleanLen < 14) {
-          meta.tags[tagIdx][cleanLen] = '.';
-          meta.tags[tagIdx][cleanLen + 1] = '.';
-          meta.tags[tagIdx][cleanLen + 2] = '\0';
-        } else {
-          // Normal mid-word truncation (1 dot)
-          meta.tags[tagIdx][cleanLen] = '.';
-          meta.tags[tagIdx][cleanLen + 1] = '\0';
-        }
       }
 
       tagIdx++;
@@ -869,8 +861,15 @@ bool Ao3Librarian::getLibraryInfo(const Epub& epub, Ao3LibraryMetadata& meta) {
   const std::string infoPath = epub.getCachePath() + "/ao3_library_info";
   HalFile f;
   if (Storage.openFileForRead("AO3L", infoPath, f)) {
-    if (f.read((uint8_t*)&meta, sizeof(meta)) >=
-        static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters))) {
+    const int bytesRead = f.read((uint8_t*)&meta, sizeof(meta));
+    if (bytesRead >= static_cast<int>(offsetof(Ao3LibraryMetadata, totalChapters))) {
+      if (bytesRead < static_cast<int>(sizeof(meta))) {
+        memset(meta.tags, 0, sizeof(meta.tags));
+        for (int i = 0; i < 4; i++) {
+          memcpy(meta.tags[i], meta._legacyTags[i], sizeof(meta._legacyTags[i]));
+          meta.tags[i][sizeof(meta._legacyTags[i]) - 1] = '\0';
+        }
+      }
       f.close();
       return meta.isValid();
     }
@@ -1300,12 +1299,8 @@ int Ao3Librarian::sanitizeIndex(const char* indexPath) {
         return -1;
     }
 
-    // Byte offset of the filepath field inside Ao3LibraryMetadata:
-    // magic[4] + version[1] + rating[1] + warning[1] + isCompleted[1]
-    // + wordCount[4] + chapterCount[2] + seriesPart[2]
-    // + seriesName[128] + summary[512] + tags[4][16] = 720
-    static constexpr size_t kFilepathOffset = 720;
-    static constexpr size_t kFilepathLen    = 256;
+    static constexpr size_t kFilepathOffset = offsetof(Ao3LibraryMetadata, filepath);
+    static constexpr size_t kFilepathLen    = sizeof(Ao3LibraryMetadata::filepath);
 
     int tombstoned = 0;
     CompactIndexRecord rec;
