@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "../Activity.h"
 #include "../../components/UiAppHost.h"
@@ -19,7 +20,7 @@ class Ao3RefreshActivity final : public Activity, private UiAppHost {
   bool preventAutoSleep() override { return true; }
 
  private:
-  enum class State : uint8_t { SCANNING, COMPLETE };
+  enum class State : uint8_t { SCANNING, BATCH_COMPLETE, COMPLETE };
 
   State state = State::SCANNING;
   HalFile indexFile;
@@ -27,11 +28,23 @@ class Ao3RefreshActivity final : public Activity, private UiAppHost {
   uint16_t recordCount = 0;
   uint16_t recordNumber = 0;
   uint32_t inspectedCount = 0;
+  uint8_t batchSize = 10;
+  uint8_t checkedInBatch = 0;
+  static constexpr freeink::ui::ActionId ACTION_BACK = 1;
+  static constexpr freeink::ui::ActionId ACTION_CONFIRM = 2;
+  static void buildScreenTrampoline(UiScreen& screen, void* user);
+  void buildScreen(UiScreen& screen);
+  static void onActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
+  void onAction(const freeink::ui::ActionEvent& event);
+  bool handleBack();
+  bool handleConfirm();
   uint32_t refreshedCount = 0;
   uint32_t initializedCount = 0;
   uint32_t failureCount = 0;
   uint32_t skippedReadOnlyIndexes = 0;
   std::string currentBook;
+  std::vector<uint32_t> markedHashes;
+  std::vector<uint32_t> seenHashes;
 
   bool openNextIndex();
   void processNextRecord();

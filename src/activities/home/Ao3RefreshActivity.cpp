@@ -1,6 +1,7 @@
 #include "Ao3RefreshActivity.h"
 
 #include <Epub.h>
+#include <ArduinoJson.h>
 #include <I18n.h>
 #include <Logging.h>
 
@@ -23,9 +24,28 @@ constexpr uint8_t kIndexCount = sizeof(kIndexes) / sizeof(kIndexes[0]);
 void Ao3RefreshActivity::onEnter() {
   Activity::onEnter();
   resetUi();
+  app.on(ACTION_BACK, onActionTrampoline, this);
+  app.on(ACTION_CONFIRM, onActionTrampoline, this);
+  app.setScreen(buildScreenTrampoline, this);
+  inspectedCount = refreshedCount = initializedCount = failureCount = 0;
+  skippedReadOnlyIndexes = 0;
+  checkedInBatch = 0;
+  batchSize = 10;
+  const String settings = Storage.readFile("/.crosspoint/ao3_settings.json");
+  if (!settings.isEmpty()) {
+    JsonDocument doc;
+    if (!deserializeJson(doc, settings)) {
+      const int size = doc["batchSize"] | 10;
+      if (size == 10 || size == 25 || size == 50) batchSize = size;
+    }
+  }
+  currentBook.clear();
+  Ao3UpdateTracker::loadMarkedHashes(markedHashes);
+  seenHashes.clear();
   state = State::SCANNING;
   indexNumber = 0;
   recordNumber = 0;
+  indexFile.close();
   openNextIndex();
   requestUpdate(true);
 }
@@ -66,25 +86,32 @@ bool Ao3RefreshActivity::refreshBook(uint32_t cacheHash) {
 
   Ao3UpdateTracker::Snapshot snapshot;
   bool baselineMissing = false;
-  if (!Ao3UpdateTracker::needsRefresh(path, snapshot, baselineMissing)) {
-    if (baselineMissing) {
-      Epub known(path, "/.crosspoint");
-      if (Ao3UpdateTracker::capture(path, known.getAo3WorkId())) initializedCount++;
+  const bool marked = std::binary_search(markedHashes.begin(), markedHashes.end(), cacheHash);
+  if (!Ao3UpdateTracker::needsRefresh(path, snapshot, baselineMissing, marked)) {
+    if (baselineMissing || snapshot.contentSample == 0) {
+      // Existing index sidecar is the proof that metadata is already present.
+      // Upgrade v1 baselines (no sampled hash) without parsing the EPUB.
+      if (Ao3UpdateTracker::captureCached(path)) {
+        if (baselineMissing) initializedCount++;
+      } else return false;
     }
     return true;
   }
 
+  // Source changed: drop stale rendered content, never progress.bin.
   Ao3UpdateTracker::invalidateContentCache(path);
   Epub epub(path, "/.crosspoint");
   if (!epub.load(true, true, true)) return false;
-  const std::string workId = epub.getAo3WorkId();
-  const uint64_t newWorkIdHash = Ao3UpdateTracker::hashWorkId(workId);
-  if (snapshot.workIdHash && newWorkIdHash && snapshot.workIdHash != newWorkIdHash) {
-    Ao3UpdateTracker::recordDuplicateCandidate(path, workId, "work-id-mismatch");
-    return false;
-  }
-  if (!Ao3Librarian::scrape(epub, true)) return false;
-  Ao3UpdateTracker::clearChanged(path);
+  std::string scrapedWorkId;
+  if (!Ao3Librarian::scrape(epub, true, nullptr, nullptr, nullptr,
+                            snapshot.workIdHash, &scrapedWorkId, false)) return false;
+  // Some older EPUBs have the work ID only in their cached AO3 sidecar.
+  // Preserve that identity when refreshing metadata without a parsed ID.
+  if (scrapedWorkId.empty()) scrapedWorkId = epub.getAo3WorkId();
+  // A successful scrape updates the index and baseline; keep the explicit
+  // pending mark if baseline storage failed so a later run retries.
+  if (!Ao3UpdateTracker::capture(path, scrapedWorkId)) return false;
+  if (marked) Ao3UpdateTracker::clearChanged(path);
   refreshedCount++;
   return true;
 }
@@ -102,23 +129,69 @@ void Ao3RefreshActivity::processNextRecord() {
   }
   recordNumber++;
   if (rec.flags & AO3_FLAG_TOMBSTONE) return;
+  // Count a physical EPUB once even if older indexes contain duplicate entries.
+  const auto where = std::lower_bound(seenHashes.begin(), seenHashes.end(), rec.cacheHash);
+  if (where != seenHashes.end() && *where == rec.cacheHash) return;
+  seenHashes.insert(where, rec.cacheHash);
   inspectedCount++;
   if (!refreshBook(rec.cacheHash)) failureCount++;
-  if ((inspectedCount & 0x07) == 0) requestUpdate();
+  ++checkedInBatch;
+  if (checkedInBatch >= batchSize) {
+    state = State::BATCH_COMPLETE;
+    requestUpdate(true);
+  } else if ((inspectedCount & 0x07) == 0) {
+    requestUpdate();
+  }
+}
+
+void Ao3RefreshActivity::buildScreenTrampoline(UiScreen& screen, void* user) {
+  static_cast<Ao3RefreshActivity*>(user)->buildScreen(screen);
+}
+
+void Ao3RefreshActivity::buildScreen(UiScreen& screen) {
+  if (!mappedInput.hasTouch() || state == State::SCANNING) return;
+  if (state == State::BATCH_COMPLETE) {
+    const freeink::ui::FooterAction actions[] = {{"Cancel", ACTION_BACK},
+                                                 {"Continue", ACTION_CONFIRM}};
+    screen.footer(actions, 2);
+  } else {
+    const freeink::ui::FooterAction actions[] = {{"Done", ACTION_CONFIRM}};
+    screen.footer(actions, 1);
+  }
+}
+
+void Ao3RefreshActivity::onActionTrampoline(const freeink::ui::ActionEvent& event, void* user) {
+  static_cast<Ao3RefreshActivity*>(user)->onAction(event);
+}
+
+void Ao3RefreshActivity::onAction(const freeink::ui::ActionEvent& event) {
+  if (event.action == ACTION_BACK) handleBack();
+  if (event.action == ACTION_CONFIRM) handleConfirm();
+}
+
+bool Ao3RefreshActivity::handleBack() {
+  if (state == State::SCANNING) return false;
+  app.clearTapFlash();
+  finish();
+  return true;
+}
+
+bool Ao3RefreshActivity::handleConfirm() {
+  if (state == State::BATCH_COMPLETE) {
+    app.clearTapFlash();
+    checkedInBatch = 0;
+    state = State::SCANNING;
+    requestUpdate(true);
+    return true;
+  }
+  return handleBack();
 }
 
 void Ao3RefreshActivity::loop() {
-  if (state == State::COMPLETE) {
-    int x = 0;
-    int y = 0;
-    if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
-        mappedInput.wasScreenTapped(x, y)) {
-      finish();
-    }
-    return;
-  }
-  processNextRecord();
+  if (routeTouch(mappedInput)) return;
+  if (mappedInput.wasReleased(MappedInputManager::Button::Back) && handleBack()) return;
+  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) && handleConfirm()) return;
+  if (state == State::SCANNING) processNextRecord();
 }
 
 void Ao3RefreshActivity::render(RenderLock&&) {
@@ -140,6 +213,18 @@ void Ao3RefreshActivity::render(RenderLock&&) {
                                 renderer.truncatedText(SMALL_FONT_ID, name,
                                                        renderer.getScreenWidth() - 40).c_str());
     }
+  } else if (state == State::BATCH_COMPLETE) {
+    snprintf(line, sizeof(line), "%lu books checked. Check next %u?",
+             static_cast<unsigned long>(inspectedCount), static_cast<unsigned>(batchSize));
+    renderer.drawCenteredText(UI_10_FONT_ID, renderer.getScreenHeight() / 2 - 35, line);
+    snprintf(line, sizeof(line), "%lu refreshed, %lu baselines added; %lu failed",
+             static_cast<unsigned long>(refreshedCount), static_cast<unsigned long>(initializedCount),
+             static_cast<unsigned long>(failureCount));
+    renderer.drawCenteredText(SMALL_FONT_ID, renderer.getScreenHeight() / 2, line);
+    if (!mappedInput.hasTouch()) {
+      const auto labels = mappedInput.mapLabels("Cancel", "Continue", "", "");
+      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    }
   } else {
     renderer.drawCenteredText(UI_10_FONT_ID, renderer.getScreenHeight() / 2 - 45, "Refresh complete");
     snprintf(line, sizeof(line), "%lu updated; %lu failed",
@@ -152,8 +237,11 @@ void Ao3RefreshActivity::render(RenderLock&&) {
       renderer.drawCenteredText(SMALL_FONT_ID, renderer.getScreenHeight() / 2 + 46,
                                 "Over-capacity indexes were left read-only.");
     }
-    const auto labels = mappedInput.mapLabels(tr(STR_BACK), "Done", "", "");
-    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    if (!mappedInput.hasTouch()) {
+      const auto labels = mappedInput.mapLabels(tr(STR_BACK), "Done", "", "");
+      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    }
   }
+  renderUi();
   renderer.displayBuffer();
 }

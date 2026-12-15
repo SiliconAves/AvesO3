@@ -761,7 +761,8 @@ void extractTagsFromAnchor(const char* anchor) {
 
 bool Ao3Librarian::scrape(const Epub& epub, bool force, BatchIndexState* batchState,
                           const std::vector<uint64_t>* excludedWorkIds,
-                          bool* skippedByWorkId) {
+                          bool* skippedByWorkId, uint64_t expectedWorkIdHash,
+                          std::string* actualWorkId, bool updateBaseline) {
   if (skippedByWorkId) *skippedByWorkId = false;
   // Archived fics are intentionally outside the library; their sidecar filepath
   // is the restore origin. Never overwrite it — return true so callers don't
@@ -803,6 +804,15 @@ bool Ao3Librarian::scrape(const Epub& epub, bool force, BatchIndexState* batchSt
   char scrapedRel2[32]   = {};
 
   if (!parseTitlePage(epub, *meta, scrapedWorkId, scrapedDate, scrapedFandom, scrapedRel1, scrapedRel2)) return false;
+  if (actualWorkId) *actualWorkId = scrapedWorkId;
+  // An EPUB with a different AO3 Work ID must not overwrite an existing
+  // index entry or its library sidecar. Do this before every disk mutation.
+  if (expectedWorkIdHash && !scrapedWorkId.empty() &&
+      Ao3UpdateTracker::hashWorkId(scrapedWorkId) != expectedWorkIdHash) {
+    Ao3UpdateTracker::recordDuplicateCandidate(epub.getPath(), scrapedWorkId,
+                                               "work-id-mismatch");
+    return false;
+  }
 
   strncpy(meta->filepath, epub.getPath().c_str(), 255);
 
@@ -908,7 +918,11 @@ bool Ao3Librarian::scrape(const Epub& epub, bool force, BatchIndexState* batchSt
         return false;
     }
 
-    Ao3UpdateTracker::capture(epub.getPath(), scrapedWorkId.empty() ? epub.getAo3WorkId() : scrapedWorkId);
+    if (updateBaseline && !Ao3UpdateTracker::capture(
+            epub.getPath(), scrapedWorkId.empty() ? epub.getAo3WorkId() : scrapedWorkId)) {
+      LOG_ERR("AO3L", "Could not save EPUB refresh baseline");
+      return false;
+    }
 
     return true;
   }

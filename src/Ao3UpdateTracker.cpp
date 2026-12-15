@@ -3,7 +3,10 @@
 #include <Arduino.h>
 #include <HalStorage.h>
 #include <Logging.h>
+#include <Serialization.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -12,7 +15,7 @@ namespace {
 
 constexpr char kPendingPath[] = "/.crosspoint/ao3_refresh_pending.tsv";
 constexpr char kCandidatePath[] = "/.crosspoint/ao3_duplicate_candidates.tsv";
-constexpr uint8_t kSnapshotVersion = 1;
+constexpr uint8_t kSnapshotVersion = 2;
 
 #pragma pack(push, 1)
 struct SnapshotFile {
@@ -21,6 +24,7 @@ struct SnapshotFile {
   uint64_t fileSize;
   uint32_t modificationTime;
   uint64_t workIdHash;
+  uint32_t contentSample;  // v2; v1 records end before this field
 };
 #pragma pack(pop)
 
@@ -33,13 +37,35 @@ uint32_t pathHash(const std::string& path) {
   return static_cast<uint32_t>(std::hash<std::string>{}(path));
 }
 
-bool readCurrent(const std::string& path, Ao3UpdateTracker::Snapshot& snapshot) {
+// Sample three small, separated regions. This catches same-size, same-timestamp
+// replacements without decompressing the EPUB (SD/FAT mtimes can be coarse).
+// Zero is reserved for legacy snapshots; return false on incomplete reads.
+bool sampleFile(HalFile& file, uint64_t size, uint32_t& hash) {
+  uint32_t h = 2166136261u;
+  uint8_t bytes[256];
+  const uint64_t offsets[] = {0, size > sizeof(bytes) ? (size - sizeof(bytes)) / 2 : 0,
+                               size > sizeof(bytes) ? size - sizeof(bytes) : 0};
+  const size_t count = static_cast<size_t>(std::min<uint64_t>(size, sizeof(bytes)));
+  for (uint64_t offset : offsets) {
+    if (!file.seek(offset) || file.read(bytes, count) != static_cast<int>(count)) return false;
+    for (size_t i = 0; i < count; ++i) {
+      h ^= bytes[i];
+      h *= 16777619u;
+    }
+  }
+  hash = h ? h : 1;
+  return true;
+}
+
+bool readCurrent(const std::string& path, Ao3UpdateTracker::Snapshot& snapshot,
+                 bool withSample = true) {
   HalFile file;
   if (!Storage.openFileForRead("AO3R", path, file)) return false;
   snapshot.fileSize = file.fileSize64();
   snapshot.modificationTime = file.modificationTime();
+  const bool ok = !withSample || sampleFile(file, snapshot.fileSize, snapshot.contentSample);
   file.close();
-  return true;
+  return ok;
 }
 
 bool lineMatches(const char* line, uint32_t wanted) {
@@ -64,13 +90,16 @@ bool readSnapshot(const std::string& bookPath, Snapshot& snapshot) {
   HalFile file;
   if (!Storage.openFileForRead("AO3R", cachePathFor(bookPath) + "/ao3_refresh.bin", file)) return false;
   SnapshotFile stored{};
-  const bool ok = file.read(&stored, sizeof(stored)) == sizeof(stored) &&
-                  memcmp(stored.magic, "A3RF", 4) == 0 && stored.version == kSnapshotVersion;
+  const size_t read = file.read(&stored, sizeof(stored));
+  const bool ok = memcmp(stored.magic, "A3RF", 4) == 0 &&
+                  ((stored.version == 1 && read == offsetof(SnapshotFile, contentSample)) ||
+                   (stored.version == kSnapshotVersion && read == sizeof(stored)));
   file.close();
   if (!ok) return false;
   snapshot.fileSize = stored.fileSize;
   snapshot.modificationTime = stored.modificationTime;
   snapshot.workIdHash = stored.workIdHash;
+  snapshot.contentSample = stored.version == kSnapshotVersion ? stored.contentSample : 0;
   return true;
 }
 
@@ -81,35 +110,85 @@ bool capture(const std::string& bookPath, const std::string& workId) {
   const std::string cache = cachePathFor(bookPath);
   Storage.mkdir(cache.c_str(), true);
   HalFile file;
-  if (!Storage.openFileForWrite("AO3R", cache + "/ao3_refresh.bin", file)) return false;
+  const std::string temporary = cache + "/ao3_refresh.tmp";
+  if (!Storage.openFileForWrite("AO3R", temporary, file)) return false;
   SnapshotFile stored{{'A', '3', 'R', 'F'}, kSnapshotVersion, current.fileSize,
-                      current.modificationTime, current.workIdHash};
+                      current.modificationTime, current.workIdHash, current.contentSample};
   const bool ok = file.write(&stored, sizeof(stored)) == sizeof(stored);
   file.close();
-  return ok;
+  if (ok && Storage.replaceFile(temporary.c_str(), (cache + "/ao3_refresh.bin").c_str()))
+    return true;
+  Storage.remove(temporary.c_str());
+  return false;
 }
 
-bool needsRefresh(const std::string& bookPath, Snapshot& snapshot, bool& baselineMissing) {
-  baselineMissing = !readSnapshot(bookPath, snapshot);
-  if (isMarkedChanged(bookPath)) return true;
-  Snapshot current;
-  if (!readCurrent(bookPath, current)) return false;
-  if (baselineMissing) {
-    HalFile sidecar;
-    const std::string metadataPath = cachePathFor(bookPath) + "/ao3_library_info";
-    if (Storage.openFileForRead("AO3R", metadataPath, sidecar)) {
-      const uint32_t metadataTime = sidecar.modificationTime();
-      sidecar.close();
-      if (current.modificationTime != 0 && metadataTime != 0 &&
-          current.modificationTime > metadataTime) {
-        return true;
+bool captureCached(const std::string& bookPath) {
+  std::string workId;
+  HalFile cached;
+  if (Storage.openFileForRead("AO3R", cachePathFor(bookPath) + "/ao3-info.bin", cached)) {
+    if (cached.size() >= 9) {
+      bool completed = false;
+      if (serialization::tryReadPod(cached, completed)) {
+        // Bound the serialized Work ID length on corrupt sidecars.
+        serialization::tryReadString(cached, workId, 64);
       }
     }
-    return false;
+    cached.close();
   }
-  return current.fileSize != snapshot.fileSize ||
-         (current.modificationTime != 0 && snapshot.modificationTime != 0 &&
-          current.modificationTime != snapshot.modificationTime);
+  return capture(bookPath, workId);
+}
+
+bool needsRefresh(const std::string& bookPath, Snapshot& snapshot, bool& baselineMissing,
+                  bool explicitlyMarked) {
+  baselineMissing = !readSnapshot(bookPath, snapshot);
+  if (explicitlyMarked) return true;
+  Snapshot current;
+  // Failed stats must never be mistaken for an unchanged book.
+  if (!readCurrent(bookPath, current, false)) return true;
+  if (baselineMissing) {
+    // An indexed book already has a metadata sidecar. Its modification time
+    // cannot be compared to the source file: extracted/migrated EPUBs commonly
+    // have newer mtimes than metadata. Establish the first baseline cheaply.
+    // A replacement made before the first baseline cannot be inferred without
+    // prior file evidence; explicit transfer marks still take priority above.
+    return !Storage.exists((cachePathFor(bookPath) + "/ao3_library_info").c_str());
+  }
+  if (current.fileSize != snapshot.fileSize ||
+      (current.modificationTime != 0 && snapshot.modificationTime != 0 &&
+       current.modificationTime != snapshot.modificationTime)) return true;
+  if (!snapshot.contentSample) return false;  // v1 baseline: upgrade on scan
+  // Read only short fixed-size samples when the cheap attributes are equal.
+  if (!readCurrent(bookPath, current)) return true;
+  return current.contentSample != snapshot.contentSample;
+}
+
+void loadMarkedHashes(std::vector<uint32_t>& hashes) {
+  hashes.clear();
+  HalFile f;
+  if (!Storage.openFileForRead("AO3R", kPendingPath, f)) return;
+  char line[16] = {};
+  size_t len = 0;
+  auto consume = [&]() {
+    if (!len) return;
+    line[len] = '\0';
+    unsigned long value = 0;
+    if (sscanf(line, "%8lx", &value) == 1) hashes.push_back(static_cast<uint32_t>(value));
+    len = 0;
+  };
+  uint8_t buffer[256];
+  while (f.available()) {
+    const int count = f.read(buffer, sizeof(buffer));
+    if (count <= 0) break;
+    for (int i = 0; i < count; ++i) {
+      const char value = static_cast<char>(buffer[i]);
+      if (value == '\n' || value == '\r') consume();
+      else if (len + 1 < sizeof(line)) line[len++] = value;
+    }
+  }
+  consume();
+  f.close();
+  std::sort(hashes.begin(), hashes.end());
+  hashes.erase(std::unique(hashes.begin(), hashes.end()), hashes.end());
 }
 
 void markChanged(const std::string& bookPath) {
@@ -171,27 +250,34 @@ void clearChanged(const std::string& bookPath) {
   }
   char line[16] = {};
   size_t len = 0;
+  bool writeOk = true;
   const auto flushLine = [&]() {
     if (!len) return;
     line[len] = '\0';
     if (!lineMatches(line, wanted)) {
-      out.write(line, len);
-      out.write("\n", 1);
+      writeOk = (out.write(line, len) == len && out.write("\n", 1) == 1) && writeOk;
     }
     len = 0;
   };
+  uint8_t buffer[256];
   while (in.available()) {
-    const int value = in.read();
-    if (value < 0) break;
-    if (value == '\n' || value == '\r') flushLine();
-    else if (len + 1 < sizeof(line)) line[len++] = static_cast<char>(value);
+    const int count = in.read(buffer, sizeof(buffer));
+    if (count <= 0) {
+      writeOk = false;
+      break;
+    }
+    for (int i = 0; i < count; ++i) {
+      const char value = static_cast<char>(buffer[i]);
+      if (value == '\n' || value == '\r') flushLine();
+      else if (len + 1 < sizeof(line)) line[len++] = value;
+    }
   }
   flushLine();
   in.close();
   out.close();
-  Storage.remove(kPendingPath);
-  if (!Storage.rename(kTempPath, kPendingPath)) {
+  if (!writeOk || !Storage.replaceFile(kTempPath, kPendingPath)) {
     LOG_ERR("AO3R", "Could not replace refresh-pending file");
+    Storage.remove(kTempPath);
   }
 }
 

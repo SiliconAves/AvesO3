@@ -237,6 +237,10 @@ class Ao3FilterPanel {
   void onClearAll();
 
   std::vector<uint32_t> allowedHashes_;
+  bool allowedHashesBuilt_ = false;
+  std::string searchCacheKey_;
+  uint64_t searchTsvSize_ = 0;
+  uint32_t searchTsvTime_ = 0;
   std::vector<uint32_t> tagAllHashes_;
   std::vector<uint32_t> tagOnlyHashes_;
   int overlayRowIndex_ = kRowFandom;

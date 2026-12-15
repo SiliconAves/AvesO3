@@ -1,6 +1,5 @@
 #include "Ao3FilterPanel.h"
 #include "../../Ao3TagTextSearch.h"
-#include "../../BookStatus.h"
 
 #include <ArduinoJson.h>
 #include <FreeInkUIIcon.h>
@@ -31,6 +30,7 @@ void Ao3FilterPanel::configure(FilterMode mode, const std::string& ao3Folder) {
   filterMode_ = mode;
   ao3Folder_ = ao3Folder;
   allowedHashes_.clear();
+  allowedHashesBuilt_ = false;
   if (filterMode_ != FilterMode::FOLDER_TREE) {
     folderTreeFandom_.clear();
     folderTreeRelationship_.clear();
@@ -167,10 +167,18 @@ void Ao3FilterPanel::resetFilter() {
   folderTreeFandom_.clear();
   folderTreeRelationship_.clear();
   allowedHashes_.clear();
+  allowedHashesBuilt_ = false;
+  searchCacheKey_.clear();
+  tagAllHashes_.clear();
+  tagOnlyHashes_.clear();
   saveState();
 }
 
 void Ao3FilterPanel::freeMemory() {
+  allowedHashesBuilt_ = false;
+  searchCacheKey_.clear();
+  searchTsvSize_ = 0;
+  searchTsvTime_ = 0;
   allowedHashes_.clear();
   allowedHashes_.shrink_to_fit();
   tagAllHashes_.clear();
@@ -282,6 +290,7 @@ void Ao3FilterPanel::saveState() const {
 
 void Ao3FilterPanel::buildAllowedHashes(const std::string& scanPath, int maxDepth) {
   allowedHashes_.clear();
+  allowedHashesBuilt_ = true;
 
   std::function<void(const std::string&, int)> scanRecursive = [&](const std::string& dirPath,
                                                                    int currentDepth) {
@@ -344,19 +353,42 @@ void Ao3FilterPanel::buildSearchFilters(std::vector<SearchFilter>& out) const {
 }
 
 FilterHashes Ao3FilterPanel::prepareForRebuild() {
-  tagAllHashes_.clear();
-  tagOnlyHashes_.clear();
   std::vector<SearchFilter> filters;
   buildSearchFilters(filters);
+  // Reuse TSV hit lists across status/rating/sort changes. Invalidate if the
+  // query/scope list or the underlying SD file's size/mtime has changed.
+  std::string queryKey;
   for (const auto& filter : filters) {
-    if (!filter.active()) continue;
-    if (filter.fields == SEARCH_ALL) {
-      Ao3TagTextSearch::collectMatches(filter.needle, tagAllHashes_);
-    } else if (filter.fields == SEARCH_TAGS) {
-      Ao3TagTextSearch::collectMatches(filter.needle, tagOnlyHashes_);
+    queryKey.push_back(static_cast<char>(filter.fields));
+    queryKey += filter.needle;
+    queryKey.push_back('\0');
+  }
+  uint64_t tsvSize = 0;
+  uint32_t tsvTime = 0;
+  if (!queryKey.empty()) {
+    HalFile tsv;
+    if (Storage.openFileForRead("AO3F", Ao3TagTextSearch::PATH, tsv)) {
+      tsvSize = tsv.fileSize64();
+      tsvTime = tsv.modificationTime();
+      tsv.close();
     }
   }
-  if (filterMode_ == FilterMode::FOLDER_TREE && allowedHashes_.empty() && !ao3Folder_.empty()) {
+  if (searchCacheKey_ != queryKey || searchTsvSize_ != tsvSize || searchTsvTime_ != tsvTime) {
+    tagAllHashes_.clear();
+    tagOnlyHashes_.clear();
+    searchCacheKey_ = queryKey;
+    searchTsvSize_ = tsvSize;
+    searchTsvTime_ = tsvTime;
+    for (const auto& filter : filters) {
+      if (!filter.active()) continue;
+      if (filter.fields == SEARCH_ALL) {
+        Ao3TagTextSearch::collectMatches(filter.needle, tagAllHashes_);
+      } else if (filter.fields == SEARCH_TAGS) {
+        Ao3TagTextSearch::collectMatches(filter.needle, tagOnlyHashes_);
+      }
+    }
+  }
+  if (filterMode_ == FilterMode::FOLDER_TREE && !allowedHashesBuilt_ && !ao3Folder_.empty()) {
     if (activeState_.fandom[0] != '\0') {
       std::string scanPath = ao3Folder_;
       if (scanPath.back() != '/') scanPath += "/";
@@ -406,30 +438,10 @@ bool Ao3FilterPanel::passesFilter(const ViewEntry& v, const FilterHashes& h) con
   }
 
   if (h.readingStatusMask != 0x07) {
-    uint8_t category = v.flags & AO3_FLAG_READING_CATEGORY_MASK;
-    if (category == AO3_READING_CATEGORY_UNKNOWN) {
-      const std::string progress = "/.crosspoint/epub_" + std::to_string(v.cacheHash) +
-                                   "/progress.bin";
-      HalFile file;
-      uint8_t bytes[11] = {};
-      int count = 0;
-      if (Storage.openFileForRead("AO3F", progress, file)) {
-        count = file.read(bytes, sizeof(bytes));
-        file.close();
-      }
-      BookStatus status = (v.flags & AO3_FLAG_FINISHED) ? BookStatus::FINISHED
-                                                        : BookStatus::START;
-      if (count == 7) status = static_cast<BookStatus>(bytes[6]);
-      else if (count == 11) status = static_cast<BookStatus>(bytes[10]);
-      if (status == BookStatus::READING || status == BookStatus::WAITING_FOR_CHAPTER ||
-          status == BookStatus::NEW_CHAPTER_AVAILABLE) {
-        category = AO3_READING_CATEGORY_READING;
-      } else if (status == BookStatus::FINISHED) {
-        category = AO3_READING_CATEGORY_FINISHED;
-      } else {
-        category = AO3_READING_CATEGORY_UNREAD;
-      }
-    }
+    // Modern index records cache the category. Legacy records are backfilled
+    // once by Ao3LibraryActivity while scanning the index, never inside a
+    // predicate (which would otherwise open a sidecar for every comparison).
+    const uint8_t category = v.flags & AO3_FLAG_READING_CATEGORY_MASK;
     const uint8_t bit = category == AO3_READING_CATEGORY_FINISHED
                             ? 0x04
                             : (category == AO3_READING_CATEGORY_READING ? 0x02 : 0x01);
@@ -994,6 +1006,7 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::activateOverlayRow(int row) {
 
     if (filterMode_ == FilterMode::FOLDER_TREE && fandomChanged) {
       allowedHashes_.clear();
+      allowedHashesBuilt_ = false;
       if (activeState_.fandom[0] != '\0') {
         std::string scanPath = ao3Folder_;
         if (scanPath.back() != '/') scanPath += "/";
