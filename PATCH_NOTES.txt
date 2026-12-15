@@ -1,0 +1,82 @@
+AvesO3 – Filtering Compatibility and EPUB Refresh Crash Fix
+15 December 2026
+
+APPLICATION
+-----------
+This ZIP contains a complete replacement overlay for the previously supplied
+AvesO3-EPUB-refresh-filter-optimisations package. Apply the src/ paths to a
+branch made from Dalys_Aves_Mod_2.0-DalysLibrary-merge-with-2.0, preserving
+paths. DO NOT apply the previous optimisation package separately first.
+No unrelated Crosspoint/HAL files are modified. Keep a backup of the index and
+progress files before flashing experimental firmware.
+
+FILTERING
+---------
+- Keep the PinUIRestyle panel and its Unread, Reading, Finished selections.
+- The Confirm/rebuild path evaluates existing compact index flags only:
+  no per-book progress.bin reads and no index writes.
+- An unknown legacy reading category is excluded from restricted reading
+  filters instead of silently becoming Unread. Other filters still work.
+- Reading status changes continue to update existing index flags through
+  Ao3Librarian::setRecordStatus; work metadata uses existing flags.
+- During indexing, new/reindexed books derive status from any existing
+  progress.bin (7- or 11-byte format), or Unread when no progress file exists.
+  A corrupt/unreadable progress file leaves category Unknown.
+- Run AO3 Library Settings -> Library Cleanup ONCE after flashing to resolve
+  unknown legacy statuses; it reports the number of statuses actually written.
+  This also performs the existing ghost-book cleanup. It is not a new automatic
+  migration during filter confirmation. Invalid sidecars remain unresolved.
+
+EPUB REFRESH CRASH & BATCH SETTINGS
+-----------------------------------
+- Protect the initial unopened HalFile from close(), avoiding the observed
+  HalFile::close() assertion when entering Refresh Updated EPUBs.
+- Restore native indexing batch choices 10 / 25 / 50, shared with refresh;
+  no 25->20 substitution, no separate refresh preference.
+- Retain Continue/Cancel at each completed refresh batch (no mid-batch cancel).
+- Retain existing baseline/change-detection improvements and index read-only
+  checks from the optimisation overlay.
+
+MIGRATION AND KNOWN LIMITATIONS
+-------------------------------
+- No index record size or version change. No reading progress files are deleted.
+- Applying a restricted reading filter before running Cleanup may omit older
+  books with missing category bits until their status has been repaired.
+- Cleanup checks three AO3 indexes, can take several minutes, and may remove
+  ghost records as before. Unreadable progress data is not overwritten.
+- Existing status update writers for reader, WIP, sync and book action remain
+  in the original firmware and are not modified in this patch.
+- Code was statically verified, and the extracted status-decoding helper was
+  compiled and exercised on the host. Full PlatformIO firmware compilation and
+  real-device tests were NOT performed; no SDK build environment was available.
+
+SOURCE COMPARISON
+-----------------
+- Older bookmarks-adv-filter-integration indexed broad status bits and filtered
+  in RAM; it did not migrate statuses during filter confirmation.
+- Official PinUIRestyle filter panel matches compact index flags, including
+  AO3 status and rating; its layout is retained.
+- Prior optimisation moved status backfill into library rebuild, causing
+  possible bulk SD progress reads and writes on Confirm.
+- This correction removes that dependency, restoring index-only confirm and
+  using the user's explicit Cleanup selection for legacy records.
+
+FILES
+-----
+  src/Ao3Librarian.cpp
+  src/Ao3Librarian.h
+  src/Ao3TagTextSearch.cpp
+  src/Ao3UpdateTracker.cpp
+  src/Ao3UpdateTracker.h
+  src/activities/home/Ao3FilterPanel.cpp
+  src/activities/home/Ao3FilterPanel.h
+  src/activities/home/Ao3IndexActivity.cpp
+  src/activities/home/Ao3LibraryActivity.cpp
+  src/activities/home/Ao3LibrarySettingsActivity.cpp
+  src/activities/home/Ao3LibrarySettingsActivity.h
+  src/activities/home/Ao3RefreshActivity.cpp
+  src/activities/home/Ao3RefreshActivity.h
+
+Please check Reading + Completed, Unread and Finished filters on a backed-up
+library, confirm Cleanup counts, test all batch choices, and open the EPUB
+refresh tool without filters first. Compilation/device results remain unverified.

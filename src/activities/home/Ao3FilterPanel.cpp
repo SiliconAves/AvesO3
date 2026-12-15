@@ -438,10 +438,12 @@ bool Ao3FilterPanel::passesFilter(const ViewEntry& v, const FilterHashes& h) con
   }
 
   if (h.readingStatusMask != 0x07) {
-    // Modern index records cache the category. Legacy records are backfilled
-    // once by Ao3LibraryActivity while scanning the index, never inside a
-    // predicate (which would otherwise open a sidecar for every comparison).
+    // Use only the compact index: filtering must never open progress.bin or
+    // rewrite records. Legacy records with unknown categories are excluded
+    // from a restricted reading filter until explicit Library Cleanup resolves
+    // their actual saved progress (not silently treated as Unread).
     const uint8_t category = v.flags & AO3_FLAG_READING_CATEGORY_MASK;
+    if (category == AO3_READING_CATEGORY_UNKNOWN) return false;
     const uint8_t bit = category == AO3_READING_CATEGORY_FINISHED
                             ? 0x04
                             : (category == AO3_READING_CATEGORY_READING ? 0x02 : 0x01);

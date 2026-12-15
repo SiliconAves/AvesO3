@@ -45,7 +45,8 @@ void Ao3RefreshActivity::onEnter() {
   state = State::SCANNING;
   indexNumber = 0;
   recordNumber = 0;
-  indexFile.close();
+  // indexFile is default-constructed on first entry: close() asserts unless open.
+  if (indexFile) indexFile.close();
   openNextIndex();
   requestUpdate(true);
 }

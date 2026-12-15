@@ -24,6 +24,7 @@ class Ao3LibrarySettingsActivity final : public UiListActivity {
   bool cleaningUpIndex = false;
   bool showingCleanupConfirm = false;
   int cleanupRemovedCount = 0;
+  int cleanupStatusesResolved = 0;
 
   // Row storage reused by every buildScreen() pass. Building the rows into
   // member storage (instead of local std::vectors) avoids allocator churn on

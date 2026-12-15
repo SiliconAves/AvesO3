@@ -136,7 +136,8 @@ class Ao3Librarian {
    *        sidecar no longer exists on disk (e.g. book was moved/renamed).
    * @return Number of records tombstoned, or -1 on index open failure.
    */
-   static int sanitizeIndex(const char* indexPath = Ao3Paths::MAIN_INDEX);
+   static int sanitizeIndex(const char* indexPath = Ao3Paths::MAIN_INDEX,
+                            int* statusesResolved = nullptr);
 
  private:
   /**

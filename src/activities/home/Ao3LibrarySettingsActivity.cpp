@@ -51,6 +51,7 @@ void Ao3LibrarySettingsActivity::loadSettings() {
 
   ao3Folder = doc["ao3Folder"] | "";
   batchSize = doc["batchSize"] | 10;
+  if (batchSize != 10 && batchSize != 25 && batchSize != 50) batchSize = 10;
   autoIndexOnOpen = doc["autoIndexOnOpen"] | false;
   filterMode = static_cast<FilterMode>(doc["filterMode"] | 0);
   if (filterMode > FilterMode::FOLDER_TREE) filterMode = FilterMode::AUTOMATIC;
@@ -149,9 +150,11 @@ void Ao3LibrarySettingsActivity::doCleanupStart() {
   // Force an immediate render so the "Please Wait" screen appears during the blocking call
   render(RenderLock(*this));
   
-  const int mainRemoved = Ao3Librarian::sanitizeIndex(Ao3Paths::MAIN_INDEX);
-  const int bookmarksRemoved = Ao3Librarian::sanitizeIndex(Ao3Paths::BOOKMARKS_INDEX);
-  const int repositoryRemoved = Ao3Librarian::sanitizeIndex(Ao3Paths::REPOSITORY_INDEX);
+  int mainResolved = 0, bookmarksResolved = 0, repositoryResolved = 0;
+  const int mainRemoved = Ao3Librarian::sanitizeIndex(Ao3Paths::MAIN_INDEX, &mainResolved);
+  const int bookmarksRemoved = Ao3Librarian::sanitizeIndex(Ao3Paths::BOOKMARKS_INDEX, &bookmarksResolved);
+  const int repositoryRemoved = Ao3Librarian::sanitizeIndex(Ao3Paths::REPOSITORY_INDEX, &repositoryResolved);
+  cleanupStatusesResolved = mainResolved + bookmarksResolved + repositoryResolved;
   cleanupRemovedCount = (mainRemoved < 0 || bookmarksRemoved < 0 || repositoryRemoved < 0)
                             ? -1
                             : mainRemoved + bookmarksRemoved + repositoryRemoved;
@@ -400,11 +403,11 @@ void Ao3LibrarySettingsActivity::buildScreen(UiScreen& uiScreen) {
 
   if (showingCleanupConfirm) {
     drawCenteredLines({
-      "The cleanup process will remove",
-      "ghost books from your AO3 Library.",
+      "Library Cleanup removes ghost books",
+      "and resolves legacy reading statuses",
+      "from their saved progress where possible.",
       "",
-      "This process can take up to a few minutes",
-      "to complete."
+      "This may take several minutes."
     });
     
     // Touch footer for confirmation state
@@ -421,12 +424,11 @@ void Ao3LibrarySettingsActivity::buildScreen(UiScreen& uiScreen) {
   if (showingCleanupResult) {
     if (cleanupRemovedCount < 0) {
       drawCenteredLines({"Index not found."});
-    } else if (cleanupRemovedCount == 0) {
-      drawCenteredLines({"Nothing to clean up."});
     } else {
-      char buf[64];
-      sprintf(buf, "%d ghost entr%s removed.", cleanupRemovedCount, cleanupRemovedCount == 1 ? "y" : "ies");
-      drawCenteredLines({buf});
+      char removed[64], resolved[64];
+      snprintf(removed, sizeof(removed), "%d ghost books removed.", cleanupRemovedCount);
+      snprintf(resolved, sizeof(resolved), "%d reading statuses resolved.", cleanupStatusesResolved);
+      drawCenteredLines({removed, resolved});
     }
     
     // Touch footer for result state

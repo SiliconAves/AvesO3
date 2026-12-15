@@ -399,6 +399,7 @@ void Ao3IndexActivity::loadSettings() {
     }
   }
   batchSize = doc["batchSize"] | 10;
+  if (batchSize != 10 && batchSize != 25 && batchSize != 50) batchSize = 10;
 }
 
 void Ao3IndexActivity::buildIndexedHashes() {

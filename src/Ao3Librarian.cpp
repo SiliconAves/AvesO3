@@ -15,6 +15,30 @@
 
 namespace {
 
+// Read a broad status only during indexing / explicit index maintenance.
+// A missing progress.bin means the book has not been opened (Unread).
+// A present but unreadable/invalid file must NOT be classified as Unread.
+uint8_t readingCategoryFromProgress(uint32_t cacheHash) {
+    const std::string path = "/.crosspoint/epub_" + std::to_string(cacheHash) + "/progress.bin";
+    if (!Storage.exists(path.c_str())) return AO3_READING_CATEGORY_UNREAD;
+    HalFile f;
+    if (!Storage.openFileForRead("AO3L", path, f)) return AO3_READING_CATEGORY_UNKNOWN;
+    uint8_t data[11] = {};
+    const int count = f.read(data, sizeof(data));
+    f.close();
+    if (count != 7 && count != 11) return AO3_READING_CATEGORY_UNKNOWN;
+    const auto status = static_cast<BookStatus>(data[count == 7 ? 6 : 10]);
+    switch (status) {
+      case BookStatus::START:
+      case BookStatus::MARKED_FOR_LATER: return AO3_READING_CATEGORY_UNREAD;
+      case BookStatus::READING:
+      case BookStatus::WAITING_FOR_CHAPTER:
+      case BookStatus::NEW_CHAPTER_AVAILABLE: return AO3_READING_CATEGORY_READING;
+      case BookStatus::FINISHED: return AO3_READING_CATEGORY_FINISHED;
+    }
+    return AO3_READING_CATEGORY_UNKNOWN;
+}
+
 /**
  * @brief Internal stream consumer that parses AO3 metadata on the fly.
  * Uses fixed-size buffers to avoid heap fragmentation during heavy indexing.
@@ -905,7 +929,12 @@ bool Ao3Librarian::scrape(const Epub& epub, bool force, BatchIndexState* batchSt
     rec.seriesPart = meta->seriesPart;
     rec.cacheHash  = static_cast<uint32_t>(
                          std::hash<std::string>{}(epub.getPath()));
-    rec.flags      = AO3_FLAG_HAS_META;
+    // Indexing is the appropriate time to establish the compact status.
+    // Existing records with a known category retain it when their progress
+    // sidecar is unreadable; they are never silently reset to Unread.
+    rec.flags      = AO3_FLAG_HAS_META | readingCategoryFromProgress(rec.cacheHash);
+    if ((rec.flags & AO3_FLAG_READING_CATEGORY_MASK) == AO3_READING_CATEGORY_FINISHED)
+      rec.flags |= AO3_FLAG_FINISHED;
     if (meta->rating == 'E') rec.flags |= AO3_FLAG_EXPLICIT;
     if (meta->isCompleted) {
       rec.flags |= AO3_FLAG_COMPLETED;
@@ -1436,7 +1465,20 @@ bool Ao3Librarian::writeIndexRecord(const CompactIndexRecord& rec,
 
     if (updateSlot >= 0) {
         recToWrite.addedSequence = preservedSeq;
-        recToWrite.flags |= preservedFlags;
+        // Preserve a prior known status if the sidecar disappeared. A new
+        // (genuinely unread) book is still initialized as Unread above.
+        // When a valid progress file is present, its fresh status wins.
+        const std::string progressPath = "/.crosspoint/epub_" +
+                                         std::to_string(rec.cacheHash) + "/progress.bin";
+        if ((recToWrite.flags & AO3_FLAG_READING_CATEGORY_MASK) ==
+                AO3_READING_CATEGORY_UNKNOWN ||
+            (!Storage.exists(progressPath.c_str()) &&
+             (preservedFlags & AO3_FLAG_READING_CATEGORY_MASK) !=
+                 AO3_READING_CATEGORY_UNKNOWN)) {
+            recToWrite.flags &= static_cast<uint8_t>(~(AO3_FLAG_FINISHED |
+                                                       AO3_FLAG_READING_CATEGORY_MASK));
+            recToWrite.flags |= preservedFlags;
+        }
         f.seek(offsetOf(updateSlot));
         f.write((uint8_t*)&recToWrite, sizeof(recToWrite));
         f.close();
@@ -1531,7 +1573,8 @@ bool Ao3Librarian::setRecordFinished(const std::string& epubPath, bool finished)
     return false;
 }
 
-int Ao3Librarian::sanitizeIndex(const char* indexPath) {
+int Ao3Librarian::sanitizeIndex(const char* indexPath, int* statusesResolved) {
+    if (statusesResolved) *statusesResolved = 0;
     IndexInfo info;
     if (!inspectIndex(indexPath, info)) return -1;
     if (info.health == IndexHealth::MISSING) return 0;
@@ -1597,30 +1640,26 @@ int Ao3Librarian::sanitizeIndex(const char* indexPath) {
             sf.close();
         }
 
+        bool resolvedStatus = false;
         if (valid && needsStatusBackfill) {
-            const std::string progressPath = "/.crosspoint/epub_" +
-                                             std::to_string(rec.cacheHash) + "/progress.bin";
-            HalFile progress;
-            uint8_t data[11] = {};
-            int count = 0;
-            if (Storage.openFileForRead("AO3L", progressPath, progress)) {
-                count = progress.read(data, sizeof(data));
-                progress.close();
-            }
-            BookStatus status = (rec.flags & AO3_FLAG_FINISHED) ? BookStatus::FINISHED
-                                                                : BookStatus::START;
-            if (count == 7) status = static_cast<BookStatus>(data[6]);
-            else if (count == 11) status = static_cast<BookStatus>(data[10]);
-            rec.flags &= static_cast<uint8_t>(~(AO3_FLAG_READING_CATEGORY_MASK |
-                                                AO3_FLAG_FINISHED));
-            if (status == BookStatus::FINISHED) {
-                rec.flags |= AO3_READING_CATEGORY_FINISHED | AO3_FLAG_FINISHED;
-            } else if (status == BookStatus::READING ||
-                       status == BookStatus::WAITING_FOR_CHAPTER ||
-                       status == BookStatus::NEW_CHAPTER_AVAILABLE) {
-                rec.flags |= AO3_READING_CATEGORY_READING;
+            // Only Library Cleanup performs legacy backfill, never filter
+            // confirmation. Preserve old FINISHED flags if progress is absent;
+            // leave corrupt/unreadable progress unresolved for investigation.
+            uint8_t category = readingCategoryFromProgress(rec.cacheHash);
+            if (category != AO3_READING_CATEGORY_UNKNOWN) {
+                if (category == AO3_READING_CATEGORY_UNREAD &&
+                    (rec.flags & AO3_FLAG_FINISHED) &&
+                    !Storage.exists(("/.crosspoint/epub_" +
+                                     std::to_string(rec.cacheHash) + "/progress.bin").c_str())) {
+                    category = AO3_READING_CATEGORY_FINISHED;
+                }
+                rec.flags &= static_cast<uint8_t>(~(AO3_FLAG_READING_CATEGORY_MASK |
+                                                    AO3_FLAG_FINISHED));
+                rec.flags |= category;
+                if (category == AO3_READING_CATEGORY_FINISHED) rec.flags |= AO3_FLAG_FINISHED;
+                resolvedStatus = true;
             } else {
-                rec.flags |= AO3_READING_CATEGORY_UNREAD;
+                needsStatusBackfill = false;  // Do not persist an invented status.
             }
         }
 
@@ -1632,8 +1671,11 @@ int Ao3Librarian::sanitizeIndex(const char* indexPath) {
             LOG_DBG("AO3L", "sanitizeIndex: tombstoned ghost record (hash %u)", rec.cacheHash);
         } else if (needsMetaBackfill || needsStatusBackfill) {
             rec.flags |= metaFlags;
-            f.seek(offsetOf(i));
-            f.write((uint8_t*)&rec, sizeof(rec));
+            if (f.seek(offsetOf(i)) &&
+                f.write((uint8_t*)&rec, sizeof(rec)) == sizeof(rec) &&
+                resolvedStatus && statusesResolved) {
+                ++*statusesResolved;
+            }
         }
 
         yield();
