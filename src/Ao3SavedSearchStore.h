@@ -13,7 +13,7 @@ struct SavedSearchEntry {
 class Ao3SavedSearchStore {
  public:
   static constexpr const char* kPath = "/.crosspoint/ao3_saved_searches.json";
-  static constexpr size_t kMaxEntries = 32;
+  static constexpr size_t kMaxEntries = 128;
 
   static void load();
   static void unload();
