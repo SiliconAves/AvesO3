@@ -5,6 +5,8 @@
 #include <HalStorage.h>
 #include <Logging.h>
 
+#include "Ao3Search.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -586,6 +588,93 @@ void Ao3TagText::tickMaintenance(bool allowOpfUpgrade) {
     lastOpfMs_ = millis();
     yield();
   }
+}
+
+std::vector<uint32_t> Ao3TagText::findMatchingHashes(
+    const std::vector<std::string>& foldedNeedles) {
+  std::vector<uint32_t> matchedHashes;
+  if (foldedNeedles.empty()) return matchedHashes;
+
+  if (!Storage.exists(TSV_PATH)) {
+    beginMaintenance();
+  }
+
+  // Ensure any queued fallback rows are written to disk before scanning
+  while (!pendingFallback_.empty()) {
+    uint32_t h = pendingFallback_.back();
+    pendingFallback_.pop_back();
+    writeFallbackFromSidecar(h, /*markChecked=*/false);
+    yield();
+  }
+
+  HalFile f;
+  if (!Storage.openFileForRead("AO3T", TSV_PATH, f)) return matchedHashes;
+
+  std::vector<std::pair<uint32_t, bool>> results;
+  std::string lineBuf;
+  lineBuf.reserve(512);
+  std::string foldedBuf;
+  foldedBuf.reserve(512);
+  uint8_t buf[512];
+
+  auto processLine = [&]() {
+    if (lineBuf.size() < 10 || lineBuf[0] == '#' || lineBuf[8] != '\t') return;
+    uint32_t h = 0;
+    if (!parseHexHash8(lineBuf.c_str(), h) || h == 0) return;
+
+    const size_t secondTab = lineBuf.find('\t', 9);
+    if (secondTab == std::string::npos) return;
+
+    const char* rawTags = lineBuf.c_str() + secondTab + 1;
+    const size_t rawLen = lineBuf.size() - (secondTab + 1);
+    foldedBuf.resize(rawLen + 16);
+    const size_t foldedLen = foldInto(foldedBuf.data(), foldedBuf.size(), rawTags);
+    const std::string_view foldedView(foldedBuf.data(), foldedLen);
+
+    bool allMatch = true;
+    for (const auto& needle : foldedNeedles) {
+      if (!library::matchesQuery(foldedView, needle)) {
+        allMatch = false;
+        break;
+      }
+    }
+    results.emplace_back(h, allMatch);
+  };
+
+  while (true) {
+    const int n = f.read(buf, sizeof(buf));
+    if (n <= 0) break;
+    for (int i = 0; i < n; ++i) {
+      const char c = static_cast<char>(buf[i]);
+      if (c == '\n') {
+        processLine();
+        lineBuf.clear();
+      } else if (c != '\r') {
+        lineBuf.push_back(c);
+      }
+    }
+    yield();
+  }
+  if (!lineBuf.empty()) {
+    processLine();
+  }
+  f.close();
+
+  // Keep only the latest live row per cacheHash
+  std::stable_sort(results.begin(), results.end(),
+                   [](const std::pair<uint32_t, bool>& a, const std::pair<uint32_t, bool>& b) {
+                     return a.first < b.first;
+                   });
+
+  for (size_t i = 0; i < results.size(); ++i) {
+    const bool isLastForHash =
+        (i + 1 == results.size()) || (results[i].first != results[i + 1].first);
+    if (isLastForHash && results[i].second) {
+      matchedHashes.push_back(results[i].first);
+    }
+  }
+
+  return matchedHashes;
 }
 
 void Ao3TagText::freeMemory() {

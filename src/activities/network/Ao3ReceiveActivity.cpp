@@ -185,7 +185,7 @@ void Ao3ReceiveActivity::handleUpdateComplete(const std::string& receivedPath) {
     Storage.remove((cachePath + "/book.bin").c_str());
     Storage.removeDir((cachePath + "/sections").c_str());
     Storage.removeDir((cachePath + "/html").c_str());
-    Storage.remove((cachePath + "/ao3_info").c_str());
+    Storage.remove((cachePath + "/ao3-info.bin").c_str());
 
     // --- Read author from sidecar for store updates ---
     std::string author;

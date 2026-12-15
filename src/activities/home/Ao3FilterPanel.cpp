@@ -12,6 +12,7 @@
 
 #include "../../Ao3SavedSearchStore.h"
 #include "../../Ao3TagMergeStore.h"
+#include "../../Ao3TagText.h"
 #include "../../components/UIScale.h"
 #include "../../components/UITheme.h"
 #include "../../components/icons/Ao3searchBarIcons.h"
@@ -328,6 +329,27 @@ void Ao3FilterPanel::buildSearchFilters(std::vector<SearchFilter>& out) const {
     SearchFilter sf = SearchFilter::from(activeState_.query, activeState_.searchIn);
     if (sf.active()) {
       out.push_back(std::move(sf));
+    }
+  }
+
+  std::vector<std::string> tagNeedles;
+  for (const auto& sf : out) {
+    if (sf.fields == SEARCH_TAG) {
+      tagNeedles.push_back(sf.needle);
+    }
+  }
+  if (!tagNeedles.empty()) {
+    std::vector<uint32_t> matches = Ao3TagText::findMatchingHashes(tagNeedles);
+    const std::vector<uint32_t>* firstMatches = nullptr;
+    for (auto& sf : out) {
+      if (sf.fields == SEARCH_TAG) {
+        if (!firstMatches) {
+          sf.tagMatches = std::move(matches);
+          firstMatches = &sf.tagMatches;
+        } else {
+          sf.tagMatches = *firstMatches;
+        }
+      }
     }
   }
 }

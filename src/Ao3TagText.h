@@ -34,6 +34,9 @@ class Ao3TagText {
   // Runs one non-blocking maintenance slice when idle.
   static void tickMaintenance(bool allowOpfUpgrade);
 
+  // Returns sorted cacheHashes whose latest live TSV row matches every folded needle.
+  static std::vector<uint32_t> findMatchingHashes(const std::vector<std::string>& foldedNeedles);
+
   // Releases maintenance queues (call before launching Ao3IndexActivity or on exit).
   static void freeMemory();
 };
