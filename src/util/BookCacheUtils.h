@@ -9,5 +9,8 @@ void clearBookCache(const std::string& path);
 // Returns true if the directory name matches a book cache entry.
 bool isBookCacheDirectoryName(const char* name);
 
+// Returns true if the book has an AO3 library metadata sidecar in its cache dir.
+bool isAo3Book(const std::string& path);
+
 // Delete a local book and its local clipping state after the file is removed.
 bool removeBookFile(const std::string& path);

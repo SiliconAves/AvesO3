@@ -24,6 +24,7 @@
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h" // Needed for the specific 8pt and 10pt font mapping
+#include "util/BookCacheUtils.h"
 
 namespace fui = freeink::ui;
 
@@ -148,7 +149,7 @@ void RecentBooksActivity::onEnter() {
   wipsEntries = AO3_WIPS_STORE.getEntries();
 
   if (RECENT_BOOKS.pruneMissing()) RECENT_BOOKS.saveToFile();
-  recentBooks = RECENT_BOOKS.getBooks();
+  loadRecentBooks();
 
   if (initialTab_ >= 0 && initialTab_ < TAB_COUNT) selectedTabIndex = initialTab_;
   else if (!markedForLater.empty()) selectedTabIndex = TAB_MARKED_FOR_LATER;
@@ -461,6 +462,15 @@ void RecentBooksActivity::drawFooter() {
 //  Secondary Logic
 // ---------------------------------------------------------------------------
 
+void RecentBooksActivity::loadRecentBooks() {
+  recentBooks.clear();
+  for (const auto& book : RECENT_BOOKS.getBooks()) {
+    if (isAo3Book(book.path)) {
+      recentBooks.push_back(book);
+    }
+  }
+}
+
 void RecentBooksActivity::revertMarkedForLaterStatus(const std::string& path) {
   const std::string cachePath = "/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}(path));
   const std::string progressPath = cachePath + "/progress.bin";
@@ -504,7 +514,7 @@ void RecentBooksActivity::launchDashboardMenu(const std::string& path, const std
             break;
           case TAB_RECENT_BOOKS:
             RECENT_BOOKS.removeByPath(path);
-            recentBooks = RECENT_BOOKS.getBooks();
+            loadRecentBooks();
             break;
         }
         visibleStatusCache.clear();
@@ -512,7 +522,7 @@ void RecentBooksActivity::launchDashboardMenu(const std::string& path, const std
         markedForLater = MARKED_FOR_LATER_STORE.getEntries();
         newChapters    = NEW_CHAPTERS_STORE.getEntries();
         wipsEntries    = AO3_WIPS_STORE.getEntries();
-        recentBooks    = RECENT_BOOKS.getBooks();
+        loadRecentBooks();
         visibleStatusCache.clear();
       }
       

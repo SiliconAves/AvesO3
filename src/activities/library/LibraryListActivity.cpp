@@ -72,14 +72,6 @@ const char* tabLabelFor(const int tab) {
   return tr(STR_LIBRARY_TAB_RECENT);
 }
 
-// AO3 fics (including archived/bookmarked) have a library sidecar in their cache dir.
-bool isAo3Book(const std::string& path) {
-  char buf[80];
-  snprintf(buf, sizeof(buf), "/.crosspoint/epub_%lu/ao3_library_info",
-           static_cast<unsigned long>(std::hash<std::string>{}(path)));
-  return Storage.exists(buf);
-}
-
 // Status byte of progress.bin: offset 6 (7-byte format) or 10 (11-byte format).
 BookStatus readBookStatus(const std::string& path) {
   char buf[80];

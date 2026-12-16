@@ -53,6 +53,7 @@ class RecentBooksActivity final : public UiTabListActivity {
   void onRowAction(const freeink::ui::ActionEvent& event) override;
   void navigateButtons() override;
 
+  void loadRecentBooks();
   void rebuildRowItems();
   void launchDashboardMenu(const std::string& path, const std::string& title);
   void revertMarkedForLaterStatus(const std::string& path);

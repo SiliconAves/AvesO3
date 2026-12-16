@@ -2,8 +2,12 @@
 
 #include <Epub.h>
 #include <FsHelpers.h>
+#include <HalStorage.h>
 #include <Logging.h>
 #include <Xtc.h>
+
+#include <cstdio>
+#include <functional>
 
 #include "ClippingStore.h"
 
@@ -19,6 +23,14 @@ bool isBookCacheDirectoryName(const char* name) {
   return strncmp(name, EPUB_PREFIX, std::size(EPUB_PREFIX) - 1) == 0 ||
          strncmp(name, TXT_PREFIX, std::size(TXT_PREFIX) - 1) == 0 ||
          strncmp(name, XTC_PREFIX, std::size(XTC_PREFIX) - 1) == 0;
+}
+
+bool isAo3Book(const std::string& path) {
+  if (path.empty()) return false;
+  char buf[80];
+  snprintf(buf, sizeof(buf), "/.crosspoint/epub_%lu/ao3_library_info",
+           static_cast<unsigned long>(std::hash<std::string>{}(path)));
+  return Storage.exists(buf);
 }
 
 void clearBookCache(const std::string& path) {
