@@ -668,7 +668,7 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
     Ao3LibraryActivity::pendingTransferScan = true;
   }
   finishDownload(result);
-
+}
 
 // LCP acquisition: the href is a small license document (.lcpl), not the
 // book. Fetch it with the catalog's credentials, have the fulfillment

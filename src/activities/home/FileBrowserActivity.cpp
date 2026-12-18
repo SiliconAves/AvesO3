@@ -191,7 +191,10 @@ void FileBrowserActivity::prewarmRowGlyphs(const int start) {
       },
       &prewarmCtx, static_cast<uint32_t>(count));
   // The path band draws in SMALL_FONT_ID (own size-matched fallback), so it gets its own batch.
-  renderer.prewarmFallbackText(SMALL_FONT_ID, basepath.c_str());
+  renderer.prewarmFallbackText(
+    SMALL_FONT_ID,
+    [](const void* ctx, uint32_t) -> const char* { return static_cast<const char*>(ctx); },
+    basepath.c_str(), 1);
 }
 
 void FileBrowserActivity::onEnter() {

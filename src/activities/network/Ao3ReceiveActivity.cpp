@@ -106,7 +106,7 @@ void Ao3ReceiveActivity::startWebServer() {
     if (mode == Ao3ReceiveMode::UPDATE_SINGLE) {
         webServer->setPreserveBookCacheOnUpload(true);
     }
-    webServer->begin();
+    webServer->begin(renderer);
 
     if (webServer->isRunning()) {
         state = Ao3ReceiveState::SERVER_RUNNING;

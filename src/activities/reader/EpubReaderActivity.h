@@ -58,6 +58,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool automaticPageTurnActive = false;
   bool statusManuallySet = false;
   bool ao3FinishedRecordWritten = false;
+  bool skipNextButtonCheck = false;
 
   int ao3LibraryReturnIndex_ = -1;
   int dashboardReturnTab_ = -1;
