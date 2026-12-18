@@ -15,10 +15,12 @@
 #include "CrossPointSettings.h"
 #include "HapticFeedback.h"
 #include "OpdsServerStore.h"
+#include "SdCardFontSystem.h"
 #include "boot_sleep/BootActivity.h"
 #include "boot_sleep/SleepActivity.h"
 #include "browser/OpdsBookBrowserActivity.h"
 #include "components/HeaderBackTapTarget.h"
+#include "components/UiAppHelpers.h"
 #include "home/CrashActivity.h"
 #include "home/FileBrowserActivity.h"
 #include "home/HomeActivity.h"
@@ -106,6 +108,16 @@ void ActivityManager::renderTaskLoop() {
 }
 
 void ActivityManager::loop() {
+#if CROSSPOINT_VECTOR_FONTS
+  if (sdFontSystem.uiTtfFailed()) {
+    RenderLock lock(RenderLock::Mode::Try);
+    if (lock.ownsLock()) {
+      sdFontSystem.recoverUiFont(renderer);
+      refreshSharedUiThemeTokens(makeUiTarget(renderer));
+      requestUpdate();
+    }
+  }
+#endif
   if (mappedInput.consumeSuppressedRelease()) return;
 
   if (currentActivity && currentActivity->requiresExclusiveStorageLoop()) {
@@ -119,7 +131,8 @@ void ActivityManager::loop() {
     return;
   }
 
-  if (currentActivity) {
+  // Radio shutdown can defer a screen change after the outgoing activity has released its resources.
+  if (currentActivity && pendingAction == PendingAction::None) {
     // The PIN lock must not be left through a global gesture.
     const bool shortcutsBlocked = currentActivity->blocksGlobalShortcuts();
     if (!shortcutsBlocked && !currentActivity->isHomeActivity() && mappedInput.wasHomeGesture()) {
@@ -173,14 +186,15 @@ void ActivityManager::loop() {
       ++screenVisit;
       ActivityResult pendingResult = std::move(currentActivity->result);
 
-      // Destroy the current activity
+      // A missing book can pop the reader before it paints over the A4 splash.
+      const bool cleanHome = BoardConfig::isEegoA4() && stackActivities.empty() && currentActivity->isReaderActivity();
       exitActivity(lock);
       pendingAction = PendingAction::None;
 
       if (stackActivities.empty()) {
         LOG_DBG("ACT", "No more activities on stack, going home");
         lock.unlock();  // goHome may acquire its own lock
-        goHome();
+        goHome(HomeMenuItem::NONE, cleanHome);
         continue;  // Will launch goHome immediately
 
       } else {
@@ -329,8 +343,8 @@ void ActivityManager::goToBrowser() {
   }
 }
 
-void ActivityManager::goToPlugins(bool showOpds) {
-  replaceActivity(std::make_unique<PluginCatalogActivity>(renderer, mappedInput, showOpds, /*rootMode=*/true));
+void ActivityManager::goToPlugins() {
+  replaceActivity(std::make_unique<PluginCatalogActivity>(renderer, mappedInput, /*rootMode=*/true));
 }
 
 void ActivityManager::goToReader(std::string path, const bool allowFastInitialRefresh) {
@@ -380,7 +394,9 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
       initialMenuItem = HomeMenuItem::RECENTS;
     } else if (activityName == "Library") {
       initialMenuItem = HomeMenuItem::LIBRARY;
-    } else if (activityName == "OpdsBookBrowser" || activityName == "PluginCatalog") {
+    } else if (activityName == "PluginCatalog") {
+      initialMenuItem = HomeMenuItem::PLUGINS;
+    } else if (activityName == "OpdsBookBrowser") {
       initialMenuItem = HomeMenuItem::OPDS_BROWSER;
     } else if (activityName == "CrossPointWebServer") {
       initialMenuItem = HomeMenuItem::FILE_TRANSFER;
@@ -388,6 +404,9 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
       initialMenuItem = HomeMenuItem::SETTINGS_MENU;
     }
   }
+  // EEGO A4: after a gray reader page, a fast refresh leaves the page ghosting
+  // in Home's dithered areas.
+  if (BoardConfig::isEegoA4() && isReaderActivity()) cleanInitialRefresh = true;
   replaceActivity(std::make_unique<HomeActivity>(renderer, mappedInput, initialMenuItem, cleanInitialRefresh));
 }
 void ActivityManager::goToCrashReport() { replaceActivity(std::make_unique<CrashActivity>(renderer, mappedInput)); }

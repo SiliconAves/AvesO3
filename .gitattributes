@@ -1,1 +1,5 @@
 * text=auto eol=lf
+
+# Preserve the original whitespace in copied license texts.
+licenses/*.txt -whitespace
+

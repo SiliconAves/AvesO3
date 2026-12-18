@@ -18,8 +18,12 @@ class CoverGridHomeUi final : public UiAppHost {
   static constexpr int GRID_ROWS = 2;
   static constexpr int MAX_BOOKS = 1 + GRID_COLUMNS * GRID_ROWS;
   static_assert(MAX_BOOKS <= HomeCoverCache::MAX_COVERS);
+  // What the third tab opens; NONE hides it.
+  enum class SlotTab : uint8_t { NONE, PLUGINS, OPDS };
+
   explicit CoverGridHomeUi(GfxRenderer& renderer);
   void begin(const std::vector<RecentBook>& books, bool hasOpds, bool hasPlugins, bool hasContinueReading);
+
   void refreshCoverPaths();
   // Order of the first 9 values must match TAB_ICONS in the .cpp.
   enum class Tab { Ao3, Dashboard, Library, Bookmarks, Transfer, Files, Opds, Settings, Plugins, Next, Prev };
@@ -75,6 +79,7 @@ class CoverGridHomeUi final : public UiAppHost {
   int progress = -1;
   bool hasOpds = false;
   bool hasPlugins = false;
+
   bool hasContinueReading = false;
   char progressText[12]{};
   // Component styles and interaction tables stay off the render task's stack.

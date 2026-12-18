@@ -79,10 +79,6 @@ inline freeink::ui::GfxRendererTarget makeUiTarget(const GfxRenderer& renderer) 
   return target;
 }
 
-// Tap release with coords, plus the raw release the tap classifier never
-// reports (swipe end, drag-off) delivered off-target: nothing dispatches,
-// but routing drops its pressed-element state instead of ghosting it onto
-// the next render.
 // Firmware UIIcon -> FreeInkUI bitmap for list rows (SDK-format icons only;
 // the legacy drawIcon assets use a different bit layout). Two crisp sizes:
 // 24 for single-line rows, 32 for label+subtitle rows.
@@ -222,6 +218,10 @@ inline void addDialogCancelOk(Screen& screen, const freeink::ui::ActionId cancel
       freeink::ui::Rect{static_cast<int16_t>(band.x + band.width - buttonWidth), band.y, buttonWidth, band.height}, ok);
 }
 
+// Tap release with coords, plus the raw release the tap classifier never
+// reports (swipe end, drag-off) delivered off-target: nothing dispatches,
+// but routing drops its pressed-element state instead of ghosting it onto
+// the next render.
 // withLongPress: the SDK touch classifier fires the long-press WHILE the
 // finger is still down (matching the physical-button hold-to-act feel) and
 // suppresses the remainder of the contact, so the finger lift can't also

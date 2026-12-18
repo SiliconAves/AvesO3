@@ -10,6 +10,7 @@
 #include <LibraryBuilder.h>
 #include <LibraryIndexFile.h>
 #include <Memory.h>
+#include <Txt.h>
 #include <Utf8.h>
 #include <Xtc.h>
 
@@ -25,6 +26,7 @@
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "util/BookProgress.h"
 #include "../../Ao3Librarian.h"
 
 namespace {
@@ -33,10 +35,11 @@ namespace {
 constexpr int kPageDotsFromBottom = 38;
 }  // namespace
 
+
 int HomeActivity::getMenuItemCount() const {
   if (coverGridUi) {
     return static_cast<int>(recentBooks.size()) +
-           CoverGridHomeUi::tabCount(menuPage, hasOpdsServers, hasPlugins);
+           CoverGridHomeUi::tabCount(menuPage, false, hasPlugins);
   }
 
   const auto& metrics = UITheme::getInstance().getMetrics();
@@ -60,9 +63,9 @@ int HomeActivity::getMenuItemCount() const {
   return menuItems + static_cast<int>(recentBooks.size());
 }
 
+
 int HomeActivity::getPage1ItemCount() const {
   int count = 2;  // Browse Files and Settings are always on page 1
-  if (hasOpdsServers) count++;
   if (hasPlugins) count++;
   return count;
 }
@@ -149,8 +152,21 @@ bool isAo3CachedBook(const std::string& thumbBmpPath) {
 }
 }  // namespace
 
+// Books whose cover could not be made this boot; not tried again on every
+// return to Home.
+static std::vector<std::string> gridCoverFailures;
+
+static bool gridCoverFailed(const std::string& path) {
+  return std::find(gridCoverFailures.begin(), gridCoverFailures.end(), path) != gridCoverFailures.end();
+}
+
+
 void HomeActivity::resolveGridCoverPaths() {
   for (auto& book : recentBooks) {
+    if (gridCoverFailed(book.path)) {
+      book.coverBmpPath.clear();
+      continue;
+    }
     if (!book.coverBmpPath.empty()) continue;
     // Constructors only derive cache paths; no metadata parsing or image generation.
     // Keep these large objects off the task stack and release each before the next book.
@@ -175,8 +191,20 @@ void HomeActivity::resolveGridCoverPaths() {
 }
 
 void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoading, Rect& popupRect) {
+  if (gridCoverFailed(book.path)) {
+    book.coverBmpPath.clear();
+    return;
+  }
   if (!book.coverBmpPath.empty() && Storage.exists(UITheme::getCoverThumbPath(book.coverBmpPath, height).c_str()))
     return;
+
+  const auto showLoadingOnce = [&] {
+    if (showingLoading) return;
+    showingLoading = true;
+    popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+    GUI.fillPopupProgress(renderer, popupRect, 0);
+  };
+
   // Only one parser lives at a time; EPUB/XTC objects exceed the stack budget.
   if (FsHelpers::hasReflowableBookExtension(book.path)) {
     auto epub = makeUniqueNoThrow<Epub>(book.path, "/.crosspoint");
@@ -184,19 +212,29 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
       LOG_ERR("HOME", "OOM: cover EPUB");
       return;
     }
-    const std::string thumbPath = epub->getThumbBmpPath();
-    if (isAo3CachedBook(thumbPath)) {
+    const std::string thumbPathStr = epub->getThumbBmpPath();
+    if (isAo3CachedBook(thumbPathStr)) {
       book.coverBmpPath.clear();
       return;
     }
-    book.coverBmpPath = thumbPath;
-    if (Storage.exists(epub->getThumbBmpPath(height).c_str())) return;
-    if (!showingLoading) {
-      showingLoading = true;
-      popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
-      GUI.fillPopupProgress(renderer, popupRect, 0);
+    book.coverBmpPath = thumbPathStr;
+    const auto thumbPath = epub->getThumbBmpPath(height);
+    if (Storage.exists(thumbPath.c_str())) return;
+
+    const bool isTextBook = Txt::isTxtOrMd(book.path);
+    const auto companionCover = isTextBook ? Txt::findCompanionCoverImage(book.path) : std::string();
+    if (isTextBook && companionCover.empty()) {
+      gridCoverFailures.push_back(book.path);
+      book.coverBmpPath.clear();
+      return;
     }
-    if (epub->generateThumbBmpFromSource(height)) {
+
+
+    showLoadingOnce();
+    if (isTextBook) {
+      epub->setupCacheDir();
+      if (Txt::convertCoverImageToBmp(companionCover, thumbPath, height)) return;
+    } else if (epub->generateThumbBmpFromSource(height)) {
       return;
     }
   } else if (FsHelpers::hasXtcExtension(book.path)) {
@@ -207,20 +245,18 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
     }
     book.coverBmpPath = xtc->getThumbBmpPath();
     if (Storage.exists(xtc->getThumbBmpPath(height).c_str())) return;
-    if (!showingLoading) {
-      showingLoading = true;
-      popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
-      GUI.fillPopupProgress(renderer, popupRect, 0);
-    }
-    if (xtc->load() && xtc->generateThumbBmp(height)) {
-      return;
+    if (xtc->load()) {
+      showLoadingOnce();
+      if (xtc->generateThumbBmp(height)) return;
     }
   }
+  gridCoverFailures.push_back(book.path);
   book.coverBmpPath.clear();
 }
 
-void HomeActivity::loadRecentCovers(int coverHeight) {
+bool HomeActivity::loadRecentCovers(int coverHeight) {
   recentsLoading = true;
+  bool gridChanged = false;
   bool showingLoading = false;
   Rect popupRect;
 
@@ -230,7 +266,9 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
     // would rescale the dithered thumb at draw time and alias badly.
     const int thumbHeight = coverGridUi ? coverGridUi->thumbHeightFor() : coverHeight;
     if (coverGridUi) {
+      const bool hadPath = !book.coverBmpPath.empty();
       loadGridCover(book, thumbHeight, showingLoading, popupRect);
+      gridChanged = gridChanged || showingLoading || hadPath != !book.coverBmpPath.empty();
       ++progress;
       if (showingLoading) GUI.fillPopupProgress(renderer, popupRect, progress * 100 / recentBooks.size());
       continue;
@@ -249,7 +287,9 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
 
           // 2. Open a fresh instance to generate the thumbnail with a clean heap
           Epub epub(book.path, "/.crosspoint");
-          epub.load(false, true, true);
+          // Skip loading css and scraping since we only need metadata here
+          const bool cacheLoaded = epub.load(false, true, true);
+
 
           // Try to generate thumbnail image for Continue Reading card
           if (!showingLoading) {
@@ -257,11 +297,13 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
             popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
           }
           GUI.fillPopupProgress(renderer, popupRect, 10 + progress * (90 / recentBooks.size()));
-          bool success = epub.generateThumbBmp(thumbHeight);
-          if (!success) {
-            RECENT_BOOKS.updateBook(book.path, book.title, book.author, "");
-            book.coverBmpPath = "";
-          }
+          // Without a book cache (e.g. after "Delete Book Cache") there is no cached metadata,
+          // so read the cover location straight from the EPUB.
+          bool success =
+              cacheLoaded ? epub.generateThumbBmp(thumbHeight) : epub.generateThumbBmpFromSource(thumbHeight);
+          // Refresh stored path in case the book cache was cleared or regenerated.
+          book.coverBmpPath = success ? epub.getThumbBmpPath() : "";
+          RECENT_BOOKS.updateBook(book.path, book.title, book.author, book.coverBmpPath);
           coverRendered = false;
           requestUpdate();
         } else if (FsHelpers::hasXtcExtension(book.path)) {
@@ -290,6 +332,7 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
 
   recentsLoaded = true;
   recentsLoading = false;
+  return gridChanged;
 }
 
 void HomeActivity::onEnter() {
@@ -318,10 +361,14 @@ void HomeActivity::onEnter() {
     if (!coverGridUi) LOG_ERR("HOME", "OOM: cover grid UI; using standard home");
   }
   loadRecentBooks(coverGridUi ? CoverGridHomeUi::MAX_BOOKS : metrics.homeRecentBooksCount);
+  hasContinueReading = !recentBooks.empty();
   if (coverGridUi) {
     fillCoverGridFromLibrary();
     resolveGridCoverPaths();
-    coverGridUi->begin(recentBooks, hasOpdsServers, hasPlugins, !recentBooks.empty());
+    coverGridUi->begin(recentBooks, false, hasPlugins, hasContinueReading);
+  } else if (hasContinueReading &&
+             (SETTINGS.uiTheme == CrossPointSettings::LYRA || SETTINGS.uiTheme == CrossPointSettings::COVER_GRID)) {
+    continueReadingProgress = loadBookProgress(recentBooks.front().path);
   }
 
   selectorIndex = 0;
@@ -352,6 +399,7 @@ bool HomeActivity::storeCoverBuffer() {
     return false;
   }
   coverBufferSize = needed;
+  coverBufferInverted = display.isInverted();
   if (!renderer.copyRegionToBuffer(coverRectX, coverRectY, coverRectW, coverRectH, coverBuffer, coverBufferSize)) {
     free(coverBuffer);
     coverBuffer = nullptr;
@@ -389,21 +437,20 @@ void HomeActivity::loop() {
     }
 
     const int menuIndex = selectorIndex - static_cast<int>(recentBooks.size());
-
     if (coverGridUi) {
       using T = CoverGridHomeUi::Tab;
-      switch (CoverGridHomeUi::tabAt(menuPage, menuIndex, hasOpdsServers, hasPlugins)) {
+      switch (CoverGridHomeUi::tabAt(menuPage, menuIndex, false, hasPlugins)) {
         case T::Ao3:       onAo3LibraryOpen(); break;
         case T::Dashboard: onRecentsOpen(); break;
         case T::Library:   onLibraryOpen(); break;
         case T::Bookmarks: onBookmarksOpen(); break;
         case T::Transfer:  onFileTransferOpen(); break;
         case T::Files:     onFileBrowserOpen(); break;
-        case T::Opds:      onOpdsBrowserOpen(); break;
         case T::Settings:  onSettingsOpen(); break;
         case T::Plugins:   onPluginsOpen(); break;
         case T::Next:      switchGridPage(1); break;
         case T::Prev:      switchGridPage(0); break;
+        default:           break;
       }
       return;
     }
@@ -411,23 +458,14 @@ void HomeActivity::loop() {
     if (menuPage == 1) {
       if (menuIndex == 0) {
         onFileBrowserOpen();
-      } else if (hasOpdsServers) {
-        if (menuIndex == 1) {
-          onOpdsBrowserOpen();
-        } else if (menuIndex == 2) {
-          onSettingsOpen();
-        } else if (hasPlugins && menuIndex == 3) {
-          onPluginsOpen();
-        }
-      } else {
-        if (menuIndex == 1) {
-          onSettingsOpen();
-        } else if (hasPlugins && menuIndex == 2) {
-          onPluginsOpen();
-        }
+      } else if (menuIndex == 1) {
+        onSettingsOpen();
+      } else if (hasPlugins && menuIndex == 2) {
+        onPluginsOpen();
       }
       return;
     }
+
 
     // Page 0
     switch (menuIndex) {
@@ -724,12 +762,9 @@ if (coverGridUi) {
                                                recentCount, metrics.homeTopPadding,
                                                metrics.homeTopPadding + metrics.homeCoverTileHeight, coverColumnWidth);
   if (coverTouch != MappedInputManager::RowTouch::None) {
-    if (coverTouch == MappedInputManager::RowTouch::Down) {
-      if (selectorIndex != touchedBook) {
-        selectorIndex = touchedBook;
-        requestUpdate();
-      }
-    } else {
+    // No touch-down highlight: repainting it cost a full panel refresh before
+    // the tap's own. The tap selects and activates in one refresh.
+    if (coverTouch != MappedInputManager::RowTouch::Down) {
       selectorIndex = touchedBook;
       haptic_feedback::touchAction();
       activateSelection();
@@ -757,12 +792,7 @@ if (coverGridUi) {
   if (menuTouch != MappedInputManager::RowTouch::None) {
     const int touchedIndex =
         metrics.homeContinueReadingInMenu ? menuRow : menuRow + static_cast<int>(recentBooks.size());
-    if (menuTouch == MappedInputManager::RowTouch::Down) {
-      if (selectorIndex != touchedIndex) {
-        selectorIndex = touchedIndex;
-        requestUpdate();
-      }
-    } else {
+    if (menuTouch != MappedInputManager::RowTouch::Down) {  // no touch-down highlight, as above
       selectorIndex = touchedIndex;
       haptic_feedback::touchAction();
       activateSelection();
@@ -788,32 +818,48 @@ void HomeActivity::render(RenderLock&&) {
 
   renderer.clearScreen();
   if (coverGridUi) {
-    coverGridUi->setSelection(selectorIndex);
-    UITheme::getInstance().drawCoverGridHome(*coverGridUi);
-    // Front Left/Right walk the tabs, so their hints read Left/Right; the
-    // side page buttons (unhinted) walk the covers.
-    const auto labels = mappedInput.mapLabels("", tr(STR_SELECT), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
-    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-    renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH
-                                                                   : HalDisplay::FAST_REFRESH);
+    const auto drawGrid = [&] {
+      renderer.clearScreen();
+      coverGridUi->setSelection(selectorIndex);
+      UITheme::getInstance().drawCoverGridHome(*coverGridUi);
+      // Front Left/Right walk the tabs, so their hints read Left/Right; the
+      // side page buttons (unhinted) walk the covers.
+      const auto labels = mappedInput.mapLabels(hasContinueReading ? tr(STR_RESUME) : "", tr(STR_SELECT),
+                                                tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
+      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    };
+    drawGrid();
+
     // Slot heights are recorded during the draw above; a change (first layout
     // pass, orientation switch) means the paths must point at those sizes and
-    // any missing thumbs must be generated. Refreshing the paths right away
-    // lets the next pass draw already-cached thumbs before generation runs.
-    const bool coverSpecChanged = coverGridUi->takeThumbHeightChanged();
-    if (coverSpecChanged) {
+    // any missing thumbs must be generated. Resolve the covers before the
+    // panel is touched and redraw into the framebuffer, so Home paints once
+    // instead of three e-ink refreshes (placeholder, placeholder, covers).
+    const bool heightChanged = coverGridUi->takeThumbHeightChanged();
+    if (heightChanged) {
       coverGridUi->refreshCoverPaths();
       recentsLoaded = false;
     }
-    if (!firstRenderDone) {
-      firstRenderDone = true;
-      requestUpdate();
-    } else if (!recentsLoaded && !recentsLoading) {
-      loadRecentCovers(CoverGridHomeUi::THUMB_HEIGHT);
+    // Redraw only when the covers changed: the draw above already used them.
+    if (!recentsLoaded && !recentsLoading && (loadRecentCovers(CoverGridHomeUi::THUMB_HEIGHT) || heightChanged)) {
       coverGridUi->refreshCoverPaths();
-      requestUpdate();
+      drawGrid();
+      if (coverGridUi->takeThumbHeightChanged()) {
+        coverGridUi->refreshCoverPaths();
+        recentsLoaded = false;
+        requestUpdate();
+      }
     }
+    renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH
+                                                                   : HalDisplay::FAST_REFRESH);
+    firstRenderDone = true;
     return;
+  }
+  // A cover snapshot from the other output polarity holds the other byte form (night mode keeps images pre-inverted so
+  // they stay positive): pasting it back after a theme switch showed the cover as a negative. Redraw it instead.
+  if (coverBufferStored && coverBufferInverted != display.isInverted()) {
+    freeCoverBuffer();
+    coverRendered = false;
   }
   bool bufferRestored = coverRendered && coverBufferStored && restoreCoverBuffer();
 
@@ -835,12 +881,12 @@ void HomeActivity::render(RenderLock&&) {
 
   GUI.drawRecentBookCover(renderer, Rect{content.x, metrics.homeTopPadding, content.width, metrics.homeCoverTileHeight},
                           recentBooks, selectorIndex, coverRendered, coverBufferStored, bufferRestored,
-                          std::bind(&HomeActivity::storeCoverBuffer, this));
+                          std::bind(&HomeActivity::storeCoverBuffer, this), continueReadingProgress);
 
   std::vector<const char*> menuItems;
   std::vector<UIIcon> menuIcons;
 
-if (menuPage == 0) {
+  if (menuPage == 0) {
     menuItems = {"AO3 Fanfiction", "Dashboard", tr(STR_LIBRARY), "AO3 Bookmarks", tr(STR_FILE_TRANSFER)};
     menuIcons = {Ao3Library, Recent, Library, BookmarkHeart, Transfer};
     if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
@@ -856,10 +902,6 @@ if (menuPage == 0) {
     }
     menuItems.push_back(tr(STR_BROWSE_FILES));
     menuIcons.push_back(Folder);
-    if (hasOpdsServers) {
-      menuItems.push_back("OPDS Browser");
-      menuIcons.push_back(OpdsBrowser);
-    }
     menuItems.push_back(tr(STR_SETTINGS_TITLE));
     menuIcons.push_back(Settings);
     if (hasPlugins) {
@@ -867,6 +909,7 @@ if (menuPage == 0) {
       menuIcons.push_back(Plugins);
     }
   }
+
 
   GUI.drawButtonMenu(
       renderer,
@@ -930,10 +973,8 @@ const char* backLabel = "";
 
   renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
 
-  if (!firstRenderDone) {
-    firstRenderDone = true;
-    requestUpdate();
-  } else if (!recentsLoaded && !recentsLoading) {
+  firstRenderDone = true;
+  if (!recentsLoaded && !recentsLoading) {
     recentsLoading = true;
     const int themeThumbHeight = GUI.homeCoverThumbHeight(renderer);
     loadRecentCovers(themeThumbHeight > 0 ? themeThumbHeight : metrics.homeCoverHeight);
@@ -983,4 +1024,4 @@ void HomeActivity::onAo3LibraryOpen() { activityManager.goToAo3Library(); }
 
 void HomeActivity::onBookmarksOpen() { activityManager.goToAo3Library(0, Ao3LibraryMode::BOOKMARKS); }
 
-void HomeActivity::onPluginsOpen() { activityManager.goToPlugins(hasOpdsServers); }
+void HomeActivity::onPluginsOpen() { activityManager.goToPlugins(); }
