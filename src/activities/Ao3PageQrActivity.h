@@ -37,6 +37,7 @@ private:
     static constexpr freeink::ui::ActionId ACTION_BACK = 1;
     static constexpr freeink::ui::ActionId ACTION_OPEN = 2;
     static constexpr freeink::ui::ActionId ACTION_UPDATE = 3;
+    static constexpr freeink::ui::ActionId ACTION_REINDEX = 4;
 
     static void buildScreenTrampoline(UiScreen& screen, void* user);
     void buildScreen(UiScreen& screen);
@@ -47,4 +48,5 @@ private:
     void doBack();
     void doOpen();
     void doUpdate();
+    void doReindex();
 };

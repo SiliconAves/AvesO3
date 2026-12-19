@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "Ao3LibraryMetadata.h"
+#include "home/Ao3IndexActivity.h"
 #include "network/AO3SyncActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -100,6 +101,7 @@ void Ao3PageQrActivity::onEnter() {
     app.on(ACTION_BACK, onActionTrampoline, this);
     app.on(ACTION_OPEN, onActionTrampoline, this);
     app.on(ACTION_UPDATE, onActionTrampoline, this);
+    app.on(ACTION_REINDEX, onActionTrampoline, this);
     app.setScreen(buildScreenTrampoline, this);
 
     requestUpdate();
@@ -131,6 +133,22 @@ void Ao3PageQrActivity::doUpdate() {
     }
 }
 
+void Ao3PageQrActivity::doReindex() {
+    if (!filePath.empty()) {
+        app.clearTapFlash();
+        startActivityForResult(
+            std::make_unique<Ao3IndexActivity>(renderer, mappedInput, Ao3IndexMode::SINGLE, filePath),
+            [this](const ActivityResult& res) {
+                if (const auto* indexRes = std::get_if<Ao3IndexResult>(&res.data)) {
+                    if (indexRes->successfullyIndexed) {
+                        loadMetadata();
+                    }
+                }
+                requestUpdate(true);
+            });
+    }
+}
+
 void Ao3PageQrActivity::loop() {
     // 1. Let FUI handle touch interactions for the footer
     if (routeTouch(mappedInput)) {
@@ -143,7 +161,11 @@ void Ao3PageQrActivity::loop() {
         return;
     }
     if (!filePath.empty() && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-        doOpen();
+        if (workId.empty()) {
+            doReindex();
+        } else {
+            doOpen();
+        }
         return;
     }
     if (!workId.empty() && mappedInput.wasReleased(MappedInputManager::Button::Left)) {
@@ -172,7 +194,11 @@ void Ao3PageQrActivity::buildScreen(UiScreen& screen) {
     footerActions[count++] = {tr(STR_BACK), ACTION_BACK};
     
     if (!filePath.empty()) {
-        footerActions[count++] = {tr(STR_OPEN), ACTION_OPEN};
+        if (workId.empty()) {
+            footerActions[count++] = {"Reindex", ACTION_REINDEX};
+        } else {
+            footerActions[count++] = {tr(STR_OPEN), ACTION_OPEN};
+        }
     }
     
     if (!workId.empty()) {
@@ -188,9 +214,10 @@ void Ao3PageQrActivity::onActionTrampoline(const freeink::ui::ActionEvent& event
 
 void Ao3PageQrActivity::onAction(const freeink::ui::ActionEvent& event) {
     switch (event.action) {
-        case ACTION_BACK:   doBack();   break;
-        case ACTION_OPEN:   doOpen();   break;
-        case ACTION_UPDATE: doUpdate(); break;
+        case ACTION_BACK:    doBack();    break;
+        case ACTION_OPEN:    doOpen();    break;
+        case ACTION_UPDATE:  doUpdate();  break;
+        case ACTION_REINDEX: doReindex(); break;
     }
 }
 
@@ -345,7 +372,7 @@ void Ao3PageQrActivity::render(RenderLock&&) {
     // For non-touch devices, restore the hardware-aligned 4-button legends
     if (!mappedInput.hasTouch()) {
         const char* updateLabel = workId.empty() ? "" : "Update";
-        const char* confirmLabel = filePath.empty() ? "" : tr(STR_OPEN);
+        const char* confirmLabel = filePath.empty() ? "" : (workId.empty() ? "Reindex" : tr(STR_OPEN));
         const auto labels = mappedInput.mapLabels(tr(STR_BACK), confirmLabel, updateLabel, "");
         GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
     }
