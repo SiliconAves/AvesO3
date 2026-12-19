@@ -1385,9 +1385,10 @@ void loop() {
   }
 
   // Start AO3 Receive Activity with Power Button (outside reader)
-  if (mappedInputManager.wasReleased(MappedInputManager::Button::Power) &&
-      SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::AVESO3_RECEIVE && !activityManager.isReaderActivity() &&
-      !activityManager.blocksGlobalShortcuts()) {
+  if ((mappedInputManager.powerAvesO3Click() ||
+       (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::AVESO3_RECEIVE &&
+        mappedInputManager.wasPowerSingleClick())) &&
+      !activityManager.isReaderActivity() && !activityManager.blocksGlobalShortcuts()) {
     activityManager.replaceActivity(std::make_unique<Ao3ReceiveActivity>(renderer, mappedInputManager));
     return;
   }

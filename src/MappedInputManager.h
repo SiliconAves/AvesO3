@@ -51,6 +51,7 @@ class MappedInputManager {
   // current action remains available for immediate Home cancellation.
   void update(bool deferHomeButtonAction = false) const;
   bool powerSleepClick() const { return powerSleepFrame; }
+  bool powerAvesO3Click() const { return powerAvesO3Frame; }
   bool wasPowerSingleClick() const {
     return powerSingleClickFrame || (wasReleased(Button::Power) && wasShortPowerReleased());
   }
@@ -59,6 +60,8 @@ class MappedInputManager {
     powerSingleClickFrame = false;
     powerSleepFrame = false;
     deferredPowerSleepFrame = false;
+    powerAvesO3Frame = false;
+    deferredPowerAvesO3Frame = false;
   }
   bool isPowerHeld() const {
 #ifdef SIMULATOR
@@ -190,6 +193,8 @@ class MappedInputManager {
   mutable bool powerSingleClickFrame = false;
   mutable bool powerSleepFrame = false;
   mutable bool deferredPowerSleepFrame = false;
+  mutable bool powerAvesO3Frame = false;
+  mutable bool deferredPowerAvesO3Frame = false;
   mutable HomeButtonAction homeAction = HomeButtonAction::Ignore;
   mutable HomeButtonAction deferredHomeAction = HomeButtonAction::Ignore;
   mutable bool touchHeldOverrideValid = false;

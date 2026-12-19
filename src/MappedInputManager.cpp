@@ -46,6 +46,7 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
     }
   }
   powerSleepFrame = false;
+  powerAvesO3Frame = false;
   powerSingleClickFrame = false;
   const bool classifyPower =
       CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE;
@@ -89,6 +90,9 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
         case CrossPointSettings::PWR_FRONTLIGHT:
           homeAction = HomeButtonAction::ToggleFrontlight;
           break;
+        case CrossPointSettings::AVESO3_RECEIVE:
+          powerAvesO3Frame = true;
+          break;
       }
     }
   } else {
@@ -113,9 +117,12 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
   }
   if (deferHomeButtonAction) {
     deferredPowerSleepFrame = deferredPowerSleepFrame || powerSleepFrame;
+    deferredPowerAvesO3Frame = deferredPowerAvesO3Frame || powerAvesO3Frame;
   } else {
     powerSleepFrame = powerSleepFrame || deferredPowerSleepFrame;
     deferredPowerSleepFrame = false;
+    powerAvesO3Frame = powerAvesO3Frame || deferredPowerAvesO3Frame;
+    deferredPowerAvesO3Frame = false;
   }
   if (deferHomeButtonAction) {
     // Keep the first action observed during a synchronous transfer. Home must
