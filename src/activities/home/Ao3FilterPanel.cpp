@@ -24,6 +24,32 @@ constexpr Ao3FilterPanel::PanelRow Ao3FilterPanel::kTouchRows[Ao3FilterPanel::kR
 
 namespace {
 constexpr freeink::Icon kSearch24Icon = {24, 24, 11, Search24IconBits};
+
+constexpr SortMode kSortModes[] = {
+    SortMode::ALPHABETIC,
+    SortMode::AUTHOR,
+    SortMode::WORD_COUNT,
+    SortMode::DATE_ADDED,
+    SortMode::SERIES,
+};
+constexpr const char* kSortLabels[] = {
+    "Title",
+    "Author",
+    "Word Count",
+    "Date Added",
+    "Series",
+};
+static_assert(sizeof(kSortModes) / sizeof(kSortModes[0]) ==
+                  sizeof(kSortLabels) / sizeof(kSortLabels[0]),
+              "kSortModes and kSortLabels must match");
+constexpr int kSortOptionCount = static_cast<int>(sizeof(kSortModes) / sizeof(kSortModes[0]));
+
+int sortOptionIndex(SortMode mode) {
+  for (int i = 0; i < kSortOptionCount; ++i) {
+    if (kSortModes[i] == mode) return i;
+  }
+  return 0;
+}
 }  // namespace
 
 void Ao3FilterPanel::configure(FilterMode mode, const std::string& ao3Folder) {
@@ -37,6 +63,7 @@ void Ao3FilterPanel::configure(FilterMode mode, const std::string& ao3Folder) {
 }
 
 void Ao3FilterPanel::open() {
+  sortPopup_.dismiss();
   state_ = State::OVERLAY;
   pendingState_ = activeState_;
   pendingSavedSearches_ = activeSavedSearches_;
@@ -170,6 +197,7 @@ void Ao3FilterPanel::resetFilter() {
 }
 
 void Ao3FilterPanel::freeMemory() {
+  sortPopup_.dismiss();
   allowedHashes_.clear();
   allowedHashes_.shrink_to_fit();
   pickerItems_.clear();
@@ -486,6 +514,10 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::loop() {
       if (!mappedInput_.isPressed(MappedInputManager::Button::Confirm)) {
         skipNextConfirmRelease_ = false;
       }
+    }
+
+    if (sortPopup_.handleInput(mappedInput_, [this] { hostActivity_.requestUpdate(true); })) {
+      return LoopOutcome::HANDLED;
     }
 
     if (mappedInput_.wasReleased(MappedInputManager::Button::Back)) {
@@ -872,14 +904,14 @@ Ao3FilterPanel::LoopOutcome Ao3FilterPanel::activateOverlayRow(int row) {
   } else if (row == kRowSavedSearches) {
     launchSavedSearchPicker();
   } else if (row == kRowSortBy) {
-    // Sort by cycle: Title -> Author -> Word Count -> Date Added -> Series -> Title
-    switch (pendingState_.sortMode) {
-      case SortMode::ALPHABETIC: pendingState_.sortMode = SortMode::AUTHOR; break;
-      case SortMode::AUTHOR: pendingState_.sortMode = SortMode::WORD_COUNT; break;
-      case SortMode::WORD_COUNT: pendingState_.sortMode = SortMode::DATE_ADDED; break;
-      case SortMode::DATE_ADDED: pendingState_.sortMode = SortMode::SERIES; break;
-      case SortMode::SERIES: pendingState_.sortMode = SortMode::ALPHABETIC; break;
-    }
+    uiHost_.app.clearTapFlash();
+    sortPopup_.show("Sort by", kSortLabels, kSortOptionCount,
+                    sortOptionIndex(pendingState_.sortMode), [this](int selected) {
+                      if (selected >= 0 && selected < kSortOptionCount) {
+                        pendingState_.sortMode = kSortModes[selected];
+                      }
+                      hostActivity_.requestUpdate(true);
+                    });
   } else if (row == kRowOrder) {
     // Order cycle
     pendingState_.ascending = !pendingState_.ascending;
@@ -1178,7 +1210,7 @@ void Ao3FilterPanel::buildOverlayScreen(UiAppHost::UiScreen& screen) {
   int titleMaxW = headerRight - headerLeft;
 
   if (isTouch && hasPendingFiltersOrSearch()) {
-    static constexpr const char* kClearAllLabel = "Clear All";
+    static constexpr const char* kClearAllLabel = "Clear";
     static constexpr int kX24GlyphInset = 5;  // X24Icon has 5px transparent padding around its 14x14 X
     static constexpr int kClearIconGap = 10;
     const int bodyH = target.lineHeight(fui::GfxRendererTarget::FONT_BODY);
@@ -1325,15 +1357,7 @@ void Ao3FilterPanel::buildOverlayScreen(UiAppHost::UiScreen& screen) {
                  isRowDisabled(kRowSavedSearches));
 
   // Sort By
-  const char* sortLabel = "Title";
-  switch (pendingState_.sortMode) {
-    case SortMode::ALPHABETIC: sortLabel = "Title"; break;
-    case SortMode::AUTHOR: sortLabel = "Author"; break;
-    case SortMode::WORD_COUNT: sortLabel = "Word Count"; break;
-    case SortMode::DATE_ADDED: sortLabel = "Date Added"; break;
-    case SortMode::SERIES: sortLabel = "Series"; break;
-  }
-  drawOverlayRow(kRowSortBy, "Sort by", sortLabel);
+  drawOverlayRow(kRowSortBy, "Sort by", kSortLabels[sortOptionIndex(pendingState_.sortMode)]);
 
   // Order
   drawOverlayRow(kRowOrder, "Order", pendingState_.ascending ? "Ascending" : "Descending");
@@ -1400,6 +1424,16 @@ void Ao3FilterPanel::renderOverlay() {
         if ((px + py) % 2 == 0) renderer_.drawPixel(px, py, false);
       }
     }
+  }
+
+  if (sortPopup_.isActive()) {
+    if (!mappedInput_.hasTouch()) {
+      const auto popupLabels =
+          mappedInput_.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+      GUI.drawButtonHints(renderer_, popupLabels.btn1, popupLabels.btn2, popupLabels.btn3,
+                          popupLabels.btn4);
+    }
+    sortPopup_.render(renderer_);
   }
 }
 

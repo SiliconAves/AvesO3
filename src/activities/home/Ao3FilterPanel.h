@@ -9,6 +9,7 @@
 #include "../../Ao3Search.h"
 #include "../../Ao3SortFilterState.h"
 #include "../../Ao3ViewEntry.h"
+#include "../../components/OptionPopup.h"
 #include "../../components/UiAppHost.h"
 #include "../../util/ButtonNavigator.h"
 #include "Ao3LibrarySettingsActivity.h"
@@ -238,6 +239,7 @@ class Ao3FilterPanel {
   std::vector<SavedSearchEntry> activeSavedSearches_;
 
   // Overlay FreeInkUI support
+  OptionPopup sortPopup_;
   static constexpr freeink::ui::ActionId ACTION_OVERLAY_DISMISS = 1;
   static constexpr freeink::ui::ActionId ACTION_OVERLAY_ROW = 2;
   static constexpr freeink::ui::ActionId ACTION_OVERLAY_BAR_ZONE = 3;
