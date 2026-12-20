@@ -237,7 +237,7 @@ bool equalsLowerAscii(const std::string_view name, const std::string_view lower)
 
 bool isLibrarySkipped(const std::string_view path, bool isNormalizedPath = false) {
   // Library-only exclusions: these directories must remain accessible in file managers.
-  constexpr std::string_view ROOTS[] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"};
+  constexpr std::string_view ROOTS[] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay", "read"};
   const std::string_view relativePath = isNormalizedPath ? path : normalizeLibraryRootAliases(path);
   const std::string_view name = relativePath.substr(0, relativePath.find('/'));
   for (const auto root : ROOTS) {
@@ -532,11 +532,13 @@ void walk(WalkState& st, HalFile& dir, const std::string& path, const int depth)
         if (isDir) {
       if (depth >= LIBRARY_MAX_DEPTH) continue;
       const std::string childPath = joinLibraryPath(path, name);
-      if (isLibrarySkipped(childPath)) continue;
+      if (isLibrarySkipped(childPath)) {
+        LOG_INF("LIBIDX", "skipping excluded folder: %s", childPath.c_str());
+        continue;
+      }
 
       const std::string normChild = normalizeFolderPath(childPath);
-      if (isSameFolderPath(normalizeFolderPath(path), "/read") ||
-          (!st.ao3Folder.empty() && isSameFolderPath(normChild, st.ao3Folder))) {
+      if (!st.ao3Folder.empty() && isSameFolderPath(normChild, st.ao3Folder)) {
         LOG_INF("LIBIDX", "skipping excluded folder: %s", childPath.c_str());
         continue;
       }
@@ -1187,6 +1189,22 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
     LOG_ERR("LIBIDX", "dedup key buffer alloc failed; continuing without duplicate detection");
   }
 
+  // Read AO3 exclusion before opening the previous index (SdFat keeps one reader handle).
+  std::string ao3Folder;
+  if (Storage.exists("/.crosspoint/ao3_settings.json")) {
+    JsonDocument doc;
+    const auto err = deserializeJson(doc, Storage.readFile("/.crosspoint/ao3_settings.json"));
+    if (err) {
+      LOG_ERR("LIBIDX", "failed to parse ao3_settings.json: %s", err.c_str());
+    } else {
+      std::string folder = normalizeFolderPath(doc["ao3Folder"] | "");
+      if (!folder.empty() && folder != "/") {
+        ao3Folder = std::move(folder);
+        LOG_INF("LIBIDX", "excluding AO3 folder: %s", ao3Folder.c_str());
+      }
+    }
+  }
+
   // Load what the previous index knew, so the walk can recognise the same books.
   // An obsolete format starts fresh; I/O, record, and allocation failures stop
   // the rebuild so the previous index remains untouched.
@@ -1235,16 +1253,7 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
   st.readMetadata = readMetadata;
   st.previous = previous.isOpen() ? &previous : nullptr;
   st.stats = &stats;
-  if (Storage.exists("/.crosspoint/ao3_settings.json")) {
-    JsonDocument doc;
-    if (!deserializeJson(doc, Storage.readFile("/.crosspoint/ao3_settings.json"))) {
-      std::string folder = normalizeFolderPath(doc["ao3Folder"] | "");
-      if (!folder.empty() && folder != "/") {
-        st.ao3Folder = std::move(folder);
-        LOG_INF("LIBIDX", "excluding AO3 folder: %s", st.ao3Folder.c_str());
-      }
-    }
-  }
+  st.ao3Folder = std::move(ao3Folder);
 
   if (!Storage.openFileForWrite("LIBIDX", STAGE_PATH, st.stage) ||
       !Storage.openFileForWrite("LIBIDX", folderStagePath, st.folders)) {

@@ -186,9 +186,10 @@ bool LibraryListActivity::openedOnly() const {
 // Store book behind a pinned entry; the ascending toggle reads the store backwards.
 const RecentBook* LibraryListActivity::storeBook(const int entry) const {
   const auto& books = RECENT_BOOKS.getBooks();
-  const int count = std::min(static_cast<int>(books.size()), static_cast<int>(pinnedTotal));
-  if (entry < 0 || entry >= count) return nullptr;
-  return &books[static_cast<size_t>(isDescending(sortOrder) ? entry : count - 1 - entry)];
+  if (entry < 0 || entry >= static_cast<int>(pinnedTotal)) return nullptr;
+  const int pos = isDescending(sortOrder) ? entry : static_cast<int>(pinnedTotal) - 1 - entry;
+  const size_t storeIdx = pinnedStoreIdx[pos];
+  return storeIdx < books.size() ? &books[storeIdx] : nullptr;
 }
 
 void LibraryListActivity::resolvePinned() {
@@ -897,10 +898,16 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   std::string rowFile;
   rowFile.reserve(128);
   // rowFile is only the bare on-card name for index rows; status needs the full path.
-    const auto statusFor = [this](const int entry) -> BookStatus {
+  const auto statusFor = [this](const int entry) -> BookStatus {
     const bool pinned = entry < pinnedCount();
-    uint16_t key = static_cast<uint16_t>(0xF000 + entry);  // ordinals are < 0x1000, no overlap
-    if (!pinned) {
+    uint16_t key = 0xFFFF;
+    size_t storeIdx = 0;
+    if (pinned) {
+      if (entry < 0 || entry >= static_cast<int>(pinnedTotal)) return BookStatus::START;
+      const int pos = isDescending(sortOrder) ? entry : static_cast<int>(pinnedTotal) - 1 - entry;
+      storeIdx = pinnedStoreIdx[pos];
+      key = static_cast<uint16_t>(0xF000 + storeIdx);  // ordinals are < 0x1000, no overlap
+    } else {
       key = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
       if (key == 0xFFFF) return BookStatus::START;
     }
@@ -910,8 +917,8 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
     std::string path;
     if (pinned) {
       const auto& books = RECENT_BOOKS.getBooks();
-      if (pinnedStoreIdx[entry] >= books.size()) return BookStatus::START;
-      path = books[pinnedStoreIdx[entry]].path;
+      if (storeIdx >= books.size()) return BookStatus::START;
+      path = books[storeIdx].path;
     } else {
       library::ClixRecord record{};
       if (!index.readRecord(key, record) || !index.readPath(record, path)) return BookStatus::START;
