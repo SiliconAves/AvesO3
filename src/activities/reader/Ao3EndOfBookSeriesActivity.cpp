@@ -1,5 +1,6 @@
 #include "Ao3EndOfBookSeriesActivity.h"
 
+#include <BoardConfig.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <algorithm>
@@ -269,36 +270,38 @@ void Ao3EndOfBookSeriesActivity::render(RenderLock&& lock) {
   renderer.clearScreen();
 
   const auto& metrics = UITheme::getInstance().getMetrics();
+  const int corner = BoardConfig::ACTIVE.cornerRadius;
 
-  int titleX = 15;
+  int titleX = std::max(15, corner);
   if (mappedInput.hasTouch()) {
+    const int backX = std::max(8, corner);
     const int size = 32;
     const int rowBytes = (size + 7) / 8;
     for (int row = 0; row < size; row++) {
       for (int col = 0; col < size; col++) {
         const uint8_t byte = icon_header_back_32.bits[row * rowBytes + (col >> 3)];
         if (((byte >> (7 - (col & 7))) & 1) == 0) {
-          renderer.drawPixel(8 + col, 8 + row, true);
+          renderer.drawPixel(backX + col, 8 + row, true);
         }
       }
     }
-    HeaderBackTapTarget::set(0, 0, 48, 48);
-    titleX = 48;
+    HeaderBackTapTarget::set(std::max(0, backX - 8), 0, 48, 48);
+    titleX = backX + 40;
   } else {
     HeaderBackTapTarget::clear();
   }
 
   // Draw page counter first (when > 1 page) so we know the exact space left for the title
-  int rightLimit = renderer.getScreenWidth() - 15;
+  int rightLimit = renderer.getScreenWidth() - std::max(15, corner + 10);
   if (static_cast<int>(viewEntries.size()) > 3) {
     const int startIdx = (selectorIndex / 3) * 3;
     char pageBuf[32];
     sprintf(pageBuf, "%d / %d",
             (startIdx / 3) + 1,
             (static_cast<int>(viewEntries.size()) + 2) / 3);
-    // Anchor symmetrically to the right with a 15px margin
+    // Anchor symmetrically to the right clear of the corner
     const int counterX =
-        renderer.getScreenWidth() - 15 - renderer.getTextWidth(SMALL_FONT_ID, pageBuf);
+        rightLimit - renderer.getTextWidth(SMALL_FONT_ID, pageBuf);
     renderer.drawText(SMALL_FONT_ID, counterX, 15, pageBuf);
     rightLimit = counterX - 10;
   }

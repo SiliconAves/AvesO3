@@ -1,6 +1,7 @@
 #include "Ao3LibraryActivity.h"
 
 #include <ArduinoJson.h>
+#include <BoardConfig.h>
 #include <Epub.h>
 #include <FsHelpers.h>
 #include <HalDisplay.h>
@@ -705,33 +706,37 @@ void Ao3LibraryActivity::render(RenderLock&& lock) {
 void Ao3LibraryActivity::renderLibrary(RenderLock& lock) {
   renderer.clearScreen();
 
-  int titleX = 15;
+  const int corner = BoardConfig::ACTIVE.cornerRadius;
+
+  int titleX = std::max(15, corner);
   if (mappedInput.hasTouch()) {
+    const int backX = std::max(8, corner);
     const int size = 32;
     const int rowBytes = (size + 7) / 8;
     for (int row = 0; row < size; row++) {
       for (int col = 0; col < size; col++) {
         const uint8_t byte = icon_header_back_32.bits[row * rowBytes + (col >> 3)];
         if (((byte >> (7 - (col & 7))) & 1) == 0) {
-          renderer.drawPixel(8 + col, 8 + row, true);
+          renderer.drawPixel(backX + col, 8 + row, true);
         }
       }
     }
-    HeaderBackTapTarget::set(0, 0, 48, 48);
-    titleX = 48;
+    HeaderBackTapTarget::set(std::max(0, backX - 8), 0, 48, 48);
+    titleX = backX + 40;
   } else {
     HeaderBackTapTarget::clear();
   }
 
   // Draw page counter first (when > 1 page) so we know the exact space left for the title
-  int rightLimit = renderer.getScreenWidth() - 36;  // 10px before the filter triangle at width - 26
+  const int triangleX = renderer.getScreenWidth() - std::max(26, corner + 12);
+  int rightLimit = triangleX - 10;  // 10px before the filter triangle
   if (indexState == IndexState::OK && static_cast<int>(viewEntries.size()) > 3) {
     const int startIdx = (selectorIndex / 3) * 3;
     char pageBuf[32];
     snprintf(pageBuf, sizeof(pageBuf), "%d / %d", (startIdx / 3) + 1,
              (static_cast<int>(viewEntries.size()) + 2) / 3);
     const int counterX =
-        renderer.getScreenWidth() - 36 - renderer.getTextWidth(SMALL_FONT_ID, pageBuf);
+        rightLimit - renderer.getTextWidth(SMALL_FONT_ID, pageBuf);
     renderer.drawText(SMALL_FONT_ID, counterX, 15, pageBuf);
     rightLimit = counterX - 10;
   }
@@ -756,7 +761,7 @@ void Ao3LibraryActivity::renderLibrary(RenderLock& lock) {
 
   // Triangle indicator in header — pointing down when filter closed, up when open
   {
-    const int tx = renderer.getScreenWidth() - 26;
+    const int tx = triangleX;
     const int ty = 26;
     if (filterPanel.isOverlayOpen()) {
       // Triangle pointing up (filter is open)
