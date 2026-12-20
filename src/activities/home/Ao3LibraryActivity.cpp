@@ -471,8 +471,12 @@ void Ao3LibraryActivity::loop() {
       }
     }
 
+    const bool confirmLongPressed =
+        !viewEntries.empty() &&
+        mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 1000);
     if (!viewEntries.empty() &&
-        (mappedInput.wasReleased(MappedInputManager::Button::Confirm) || touchOpen || touchHold)) {
+        (confirmLongPressed || mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
+         touchOpen || touchHold)) {
       const int selPage = static_cast<int>(selectorIndex) / 3;
       if (selPage != cachedPage) loadPageCache(selPage);
 
@@ -483,7 +487,7 @@ void Ao3LibraryActivity::loop() {
           pageCache[slot].title[0] ? pageCache[slot].title : viewEntries[selectorIndex].title);
       const uint32_t hash = viewEntries[selectorIndex].cacheHash;
 
-      if ((touchHold || (!touchOpen && mappedInput.getHeldTime() >= 1000)) && !epubPath.empty()) {
+      if ((touchHold || confirmLongPressed) && !epubPath.empty()) {
         // Long-press → BookAction menu
         auto handler = [this, epubPath, hash](const ActivityResult& res) {
           g_silentReturnHint = {};
