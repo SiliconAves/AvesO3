@@ -19,7 +19,7 @@
 - [x] **AO3-style library browser**, complete with summary and metadata square. You can add **up to 1000 books** to the AO3 library.
 - [x] Compatible with **Calibre+FanFicFare epubs** with *<u>*unmodified metadata spine*</u>* and **epubs from AO3**
 - [x] **Sort, Filter and Search** in your AO3 library, with 2 modes available (Automatic or Folder Tree)
-- [x] **Filter by ANY Tag** by using the search bar. **Save your favorite filters** and searches and curate the list through the **AvesO3 Web Studio** plugin. 
+- [x] **Filter by ANY Tag** using the AO3 Library search bar. **Save your favorite filters** and searches and curate the list through the **AvesO3 Web Studio** plugin. 
 - [x] **Download new chapters** directly from AO3, or by using the *Send to AvesO3 extension*
 - [x] **Dashboard Menu**: Marked for Later, New Chapter Fics, WIPs List, Recents
 - [x] **Bookmarks menu** to easily separate your favorite fics
