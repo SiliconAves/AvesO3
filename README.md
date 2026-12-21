@@ -57,7 +57,7 @@ What's Next in AvesO3:
   </tr>
   <tr>
     <td align="left" valign="top">
-      Firefox extension to <strong>transfer and update</strong> AO3 fics directly from the AO3 website.
+      Firefox extension to <strong>transfer and update</strong> AO3 fics directly from the AO3 website. Please follow the setup instructions in the description.
     </td>
     <td align="left" valign="top">
       Crosspoint <strong>Web Plugin</strong> with AvesO3-specific management tools, such as a <strong>custom filters editor</strong>. The plugin is modular and supports <strong>your own addons</strong>.
