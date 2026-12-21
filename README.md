@@ -45,10 +45,14 @@ What's Next in AvesO3:
   </tr>
   <tr>
     <td align="center" valign="middle">
-      <img src="docs/images/AvesO3/AvesO3-Logo-Circle.png" width="1500" alt="Send to AvesO3 Logo">
+      <a href="https://addons.mozilla.org/en-US/firefox/addon/send-to-aveso3/">
+        <img src="docs/images/AvesO3/AvesO3-Logo-Circle.png" width="1500" alt="Send to AvesO3 Logo">
+      </a>
     </td>
     <td align="center" valign="middle">
-      <img src="docs/images/AvesO3/AvesO3-Logo-Circle-Blue.png" width="1100" alt="AvesO3 Web Studio Logo">
+      <a href="https://github.com/SiliconAves/AvesO3-Web-Studio">
+        <img src="docs/images/AvesO3/AvesO3-Logo-Circle-Blue.png" width="1100" alt="AvesO3 Web Studio Logo">
+      </a>
     </td>
   </tr>
   <tr>
