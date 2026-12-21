@@ -38,11 +38,28 @@ What's Next in AvesO3:
 <br><br>
 
 # More AvesO3 Tools
-
-| [Send to AvesO3 - Extension](https://addons.mozilla.org/en-US/firefox/addon/send-to-aveso3/) | [AvesO3 Web Studio - Plugin](https://github.com/SiliconAves/AvesO3-Web-Studio) |
-| :---:      | :---:       |
-| <img src="docs/images/AvesO3/AvesO3-Logo-Circle.png" width="100" align="center"/> | <img src="docs/images/AvesO3/AvesO3-Logo-Circle-Blue.png" width="100" align="center"/>         |
-| Firefox extension to **transfer and update** AO3 fics directly from the AO3 website.     | Crosspoint **Web Plugin** with AvesO3-specific management tools, such as a **custom filters editor**. The plugin is modular and supports **your own addons**.        |
+<table>
+  <tr>
+    <th align="left"><a href="https://mozilla.org">Send to AvesO3 - Extension</a></th>
+    <th align="left"><a href="https://github.com">AvesO3 Web Studio - Plugin</a></th>
+  </tr>
+  <tr>
+    <td align="center" valign="middle">
+      <img src="docs/images/AvesO3/AvesO3-Logo-Circle.png" width="100" alt="Send to AvesO3 Logo">
+    </td>
+    <td align="center" valign="middle">
+      <img src="docs/images/AvesO3/AvesO3-Logo-Circle-Blue.png" width="100" alt="AvesO3 Web Studio Logo">
+    </td>
+  </tr>
+  <tr>
+    <td align="left" valign="top">
+      Firefox extension to <strong>transfer and update</strong> AO3 fics directly from the AO3 website.
+    </td>
+    <td align="left" valign="top">
+      Crosspoint <strong>Web Plugin</strong> with AvesO3-specific management tools, such as a <strong>custom filters editor</strong>. The plugin is modular and supports <strong>your own addons</strong>.
+    </td>
+  </tr>
+</table>
 
 # Ao3 Library Features
 
