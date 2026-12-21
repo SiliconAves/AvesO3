@@ -40,11 +40,11 @@ What's Next in AvesO3:
 # More AvesO3 Tools
 
 | [Send to AvesO3 - Extension](https://addons.mozilla.org/en-US/firefox/addon/send-to-aveso3/) | [AvesO3 Web Studio - Plugin](https://github.com/SiliconAves/AvesO3-Web-Studio) |
-| ---      | ---       |
+| :---:      | :---:       |
 | <img src="docs/images/AvesO3/AvesO3-Logo-Circle.png" width="100" align="center"/> | <img src="docs/images/AvesO3/AvesO3-Logo-Circle-Blue.png" width="100" align="center"/>         |
 | Firefox extension to **transfer and update** AO3 fics directly from the AO3 website.     | Crosspoint **Web Plugin** with AvesO3-specific management tools, such as a **custom filters editor**. The plugin is modular and supports **your own addons**.        |
 
-# Ao3 Library
+# Ao3 Library Features
 
 **1. AO3-Style Library**
 <img src="docs/images/AvesO3/ao3Library.jpg" width="300" align="left" style="margin-right: 15px; border: 1px solid black;"/>
