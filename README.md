@@ -45,10 +45,10 @@ What's Next in AvesO3:
   </tr>
   <tr>
     <td align="center" valign="middle">
-      <img src="docs/images/AvesO3/AvesO3-Logo-Circle.png" width="100" alt="Send to AvesO3 Logo">
+      <img src="docs/images/AvesO3/AvesO3-Logo-Circle.png" width="1500" alt="Send to AvesO3 Logo">
     </td>
     <td align="center" valign="middle">
-      <img src="docs/images/AvesO3/AvesO3-Logo-Circle-Blue.png" width="100" alt="AvesO3 Web Studio Logo">
+      <img src="docs/images/AvesO3/AvesO3-Logo-Circle-Blue.png" width="1100" alt="AvesO3 Web Studio Logo">
     </td>
   </tr>
   <tr>
