@@ -40,8 +40,8 @@ What's Next in AvesO3:
 # More AvesO3 Tools
 <table>
   <tr>
-    <th align="left"><a href="https://mozilla.org">Send to AvesO3 - Extension</a></th>
-    <th align="left"><a href="https://github.com">AvesO3 Web Studio - Plugin</a></th>
+    <th><div align="center"><a href="https://addons.mozilla.org/en-US/firefox/addon/send-to-aveso3/">Send to AvesO3 - Extension</a></div></th>
+    <th><div align="center"><a href="https://github.com/SiliconAves/AvesO3-Web-Studio">AvesO3 Web Studio - Plugin</a></div></th>
   </tr>
   <tr>
     <td align="center" valign="middle">
@@ -60,6 +60,7 @@ What's Next in AvesO3:
     </td>
   </tr>
 </table>
+
 
 # Ao3 Library Features
 
